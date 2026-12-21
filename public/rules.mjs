@@ -4,7 +4,12 @@ export const NAME_LIMIT = 16;
 export const MESSAGE_LIMIT = 300;
 export const ROOM_CODE = /^[A-HJ-NP-Z2-9]{6}$/;
 
-export const PHASE_SECONDS = Object.freeze({ night: 45, discussion: 90, vote: 40 });
+export const MODES = Object.freeze({
+  basic: { name: '基礎模式', minimum: MIN_PLAYERS },
+  advanced: { name: '進階模式', minimum: 8 },
+});
+
+export const PHASE_SECONDS = Object.freeze({ night: 45, witch: 25, discussion: 90, vote: 40, hunter: 25 });
 
 export const ROLES = Object.freeze({
   wolf: {
@@ -27,6 +32,7 @@ export const ROLES = Object.freeze({
     icon: 'shield',
     color: 'teal',
     description: '每晚保護一位玩家，抵擋狼隊的襲擊。',
+    mode: 'basic',
   },
   villager: {
     name: '村民',
@@ -35,9 +41,29 @@ export const ROLES = Object.freeze({
     color: 'gold',
     description: '在白天討論與投票，找出藏在村裡的狼人。',
   },
+  witch: {
+    name: '女巫',
+    faction: '村民陣營',
+    icon: 'flask',
+    color: 'jade',
+    description: '用解藥救回遭襲擊的玩家，或用毒藥使另一位玩家出局。',
+    mode: 'advanced',
+  },
+  hunter: {
+    name: '獵人',
+    faction: '村民陣營',
+    icon: 'bow',
+    color: 'amber',
+    description: '出局時可以指定一位存活玩家一起出局。',
+    mode: 'advanced',
+  },
 });
 
-export function roleCounts(playerCount) {
+export function roleCounts(playerCount, mode = 'basic') {
+  if (mode === 'advanced') {
+    const wolf = playerCount === MAX_PLAYERS ? 3 : 2;
+    return { wolf, seer: 1, witch: 1, hunter: 1, villager: playerCount - wolf - 3 };
+  }
   const wolf = playerCount >= 7 ? 2 : 1;
   const guard = playerCount >= 5 ? 1 : 0;
   return { wolf, seer: 1, guard, villager: playerCount - wolf - guard - 1 };

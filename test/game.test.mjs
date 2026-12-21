@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  addPlayer, advancePhase, beginVote, createGame, removePlayer, setMode, startGame, submitMove, submitPotion, viewFor,
+} from '../game.mjs';
+
+function makeRoom(count) {
+  const game = createGame('ABCD23');
+  const players = Array.from({ length: count }, (_, index) => addPlayer(game, `玩家 ${index + 1}`));
+  for (const player of players) player.connected = true;
+  return { game, players, host: players[0] };
+}
+
+function advancedRoom(count = 8) {
+  const { game, players, host } = makeRoom(count);
+  setMode(game, host, game.phaseId, 'advanced');
+  startGame(game, host, game.phaseId);
+  return {
+    game,
+    players,
+    wolves: players.filter(({ role }) => role === 'wolf'),
+    witch: players.find(({ role }) => role === 'witch'),
+    hunter: players.find(({ role }) => role === 'hunter'),
+    seer: players.find(({ role }) => role === 'seer'),
+  };
+}
+
+function endWolfActions(game, wolves, seer, targetId = null) {
+  const phaseId = game.phaseId;
+  for (const wolf of wolves.filter(({ alive }) => alive)) submitMove(game, wolf, phaseId, targetId);
+  if (seer.alive) submitMove(game, seer, phaseId, null);
+  assert.equal(game.phase, 'witch');
+}
+
+test('只有房主能在滿八人在線時選擇並開始進階模式', () => {
+  const { game, players, host } = makeRoom(8);
+  const phaseId = game.phaseId;
+  assert.throws(() => setMode(game, players[1], phaseId, 'advanced'), /只有房主/);
+  assert.throws(() => setMode(game, host, phaseId, ['advanced']), /無法辨識/);
+  players[7].connected = false;
+  assert.throws(() => setMode(game, host, phaseId, 'advanced'), /至少 8/);
+  players[7].connected = true;
+  setMode(game, host, phaseId, 'advanced');
+  players[7].connected = false;
+  assert.throws(() => startGame(game, host, phaseId), /至少 8/);
+  assert.equal(game.phase, 'lobby');
+
+  setMode(game, host, phaseId, 'basic');
+  startGame(game, host, phaseId);
+  assert.equal(game.players.length, 7);
+  assert.ok(game.players.some(({ role }) => role === 'guard'));
+});
+
+test('基礎模式的八人局沿用原本的角色和守護流程', () => {
+  const { game, players, host } = makeRoom(8);
+  startGame(game, host, game.phaseId);
+  const roles = players.map(({ role }) => role).sort();
+  assert.deepEqual(roles, ['guard', 'seer', 'villager', 'villager', 'villager', 'villager', 'wolf', 'wolf']);
+  const guard = players.find(({ role }) => role === 'guard');
+  const phaseId = game.phaseId;
+  for (const wolf of players.filter(({ role }) => role === 'wolf')) submitMove(game, wolf, phaseId, guard.id);
+  submitMove(game, players.find(({ role }) => role === 'seer'), phaseId, null);
+  submitMove(game, guard, phaseId, guard.id);
+  assert.equal(game.phase, 'discussion');
+  assert.equal(guard.alive, true);
+});
+
+test('依進階模式的八到十人配置發牌', () => {
+  for (const [count, wolfCount] of [[8, 2], [9, 2], [10, 3]]) {
+    const { players, wolves, witch, hunter, seer } = advancedRoom(count);
+    assert.equal(wolves.length, wolfCount);
+    assert.ok(witch && hunter && seer);
+    assert.equal(players.filter(({ role }) => role === 'villager').length, count - wolfCount - 3);
+    assert.ok(players.every(({ role }) => role !== 'guard'));
+  }
+});
+
+test('女巫私下選藥並可更改選擇，兩種藥各結算一次', () => {
+  const { game, players, witch, wolves, seer } = advancedRoom();
+  endWolfActions(game, wolves, seer, witch.id);
+  const phaseId = game.phaseId;
+  assert.equal(viewFor(game, witch).you.action.attackedId, witch.id);
+  assert.equal(viewFor(game, seer).you.action, null);
+  assert.equal(viewFor(game, seer).you.potions, undefined);
+  assert.ok(viewFor(game, seer).players.every((player) => !Object.hasOwn(player, 'role')));
+  assert.throws(() => submitPotion(game, seer, phaseId, 'save'), /無法用藥/);
+  assert.throws(() => submitPotion(game, witch, phaseId, 'poison', witch.id), /可下毒/);
+  submitPotion(game, witch, phaseId, 'poison', wolves[0].id);
+  submitPotion(game, witch, phaseId, 'save');
+  assert.equal(game.phase, 'witch');
+  advancePhase(game);
+  assert.equal(witch.alive, true);
+  assert.equal(wolves[0].alive, true);
+  assert.deepEqual(witch.potions, { save: false, poison: true });
+
+  advancePhase(game);
+  advancePhase(game);
+  const victim = players.find(({ role }) => role === 'villager');
+  endWolfActions(game, wolves, seer, victim.id);
+  assert.equal(viewFor(game, witch).you.action.attackedId, null);
+  assert.throws(() => submitPotion(game, witch, game.phaseId, 'save'), /解藥/);
+  submitPotion(game, witch, game.phaseId, 'poison', wolves[0].id);
+  advancePhase(game);
+  assert.equal(victim.alive, false);
+  assert.equal(wolves[0].alive, false);
+  assert.deepEqual(witch.potions, { save: false, poison: false });
+
+  advancePhase(game);
+  advancePhase(game);
+  endWolfActions(game, wolves, seer);
+  assert.equal(viewFor(game, witch).you.action, null);
+  assert.throws(() => submitPotion(game, witch, game.phaseId, 'poison', wolves[1].id), /無法用藥/);
+});
+
+test('解藥目標離開時，女巫可以改用其他行動', () => {
+  const { game, players, witch, wolves, seer } = advancedRoom();
+  const victim = players.find(({ role }) => role === 'villager');
+  endWolfActions(game, wolves, seer, victim.id);
+  submitPotion(game, witch, game.phaseId, 'save');
+  removePlayer(game, victim);
+  assert.equal(viewFor(game, witch).you.action.potion, null);
+  assert.equal(viewFor(game, witch).you.action.attackedId, null);
+  advancePhase(game);
+  assert.equal(witch.potions.save, true);
+});
+
+test('獵人被放逐時，反擊結算後才判定狼人數是否達到勝利門檻', () => {
+  const { game, players, hunter, wolves, seer } = advancedRoom();
+  endWolfActions(game, wolves, seer);
+  advancePhase(game);
+  for (const player of players.filter(({ role }) => role === 'villager')) removePlayer(game, player);
+  beginVote(game, players.find(({ id }) => id === game.hostId), game.phaseId);
+  const voteId = game.phaseId;
+  for (const player of players.filter(({ alive }) => alive)) {
+    submitMove(game, player, voteId, player === hunter ? null : hunter.id);
+  }
+
+  assert.equal(hunter.alive, false);
+  assert.equal(game.phase, 'hunter');
+  assert.equal(game.winner, null);
+  assert.equal(viewFor(game, hunter).you.action.kind, 'hunter');
+  assert.equal(viewFor(game, seer).you.action, null);
+  assert.throws(() => submitMove(game, hunter, voteId, wolves[0].id), /階段已切換/);
+
+  submitMove(game, hunter, game.phaseId, wolves[0].id);
+  assert.equal(wolves[0].alive, false);
+  assert.equal(game.winner, null);
+  assert.equal(game.phase, 'night');
+  assert.equal(game.round, 2);
+});
+
+test('中毒出局的獵人可反擊，倒數結束自動回到白天', () => {
+  const { game, witch, hunter, wolves, seer } = advancedRoom();
+  endWolfActions(game, wolves, seer);
+  submitPotion(game, witch, game.phaseId, 'poison', hunter.id);
+  advancePhase(game);
+  assert.equal(game.phase, 'hunter');
+  assert.equal(viewFor(game, hunter).you.action.kind, 'hunter');
+  advancePhase(game);
+  assert.equal(game.phase, 'discussion');
+  assert.equal(game.round, 1);
+  assert.equal(viewFor(game, hunter).you.action, null);
+  assert.equal(seer.alive, true);
+});

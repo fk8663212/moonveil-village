@@ -1,13 +1,17 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { MAX_PLAYERS, MESSAGE_LIMIT, MIN_PLAYERS, NAME_LIMIT, PHASE_SECONDS, roleCounts } from './public/rules.mjs';
+import { MAX_PLAYERS, MESSAGE_LIMIT, MODES, NAME_LIMIT, PHASE_SECONDS, roleCounts } from './public/rules.mjs';
 
 const CHANNELS = {
   lobby: 'village',
   night: 'wolf',
+  witch: null,
   discussion: 'village',
   vote: 'village',
+  hunter: null,
   finished: 'village',
 };
+
+const NIGHT_ROLES = new Set(['wolf', 'seer', 'guard']);
 
 export class GameError extends Error {
   constructor(message, status = 409) {
@@ -21,6 +25,7 @@ export function createGame(code) {
     code,
     players: [],
     hostId: null,
+    mode: 'basic',
     phase: 'lobby',
     phaseId: 0,
     deadline: null,
@@ -28,6 +33,8 @@ export function createGame(code) {
     winner: null,
     note: '',
     moves: new Map(),
+    witchTurn: null,
+    hunterTurn: null,
     history: [],
     messages: [],
     nextSeat: 0,
@@ -57,6 +64,7 @@ export function addPlayer(game, input) {
     role: null,
     visions: [],
     lastProtected: null,
+    potions: null,
     lastMessageAt: 0,
   };
   game.players.push(player);
@@ -86,28 +94,51 @@ export function removePlayer(game, player) {
       if (actor === player.id || target === player.id) game.moves.delete(actor);
     }
     log(game, `${player.name} 離開房間並退出本局。`, 'out');
-    checkWinner(game);
+    if (game.phase === 'witch') {
+      const turn = game.witchTurn;
+      if (turn.attackedId === player.id) turn.attackedId = null;
+      if (turn.choice?.targetId === player.id) turn.choice = null;
+    } else if (game.phase !== 'hunter') {
+      checkWinner(game);
+    }
   }
 
   chooseHost(game);
-  if (game.phase === 'lobby' || game.phase === 'finished') return;
-  advanceIfReady(game);
+  if (game.hunterTurn?.playerId === player.id) resolveHunter(game);
+  else advanceIfReady(game);
+}
+
+export function setMode(game, player, phaseId, mode) {
+  requireHost(game, player);
+  requirePhase(game, 'lobby', phaseId);
+  if (typeof mode !== 'string' || !Object.hasOwn(MODES, mode)) throw new GameError('無法辨識這個遊戲模式。', 400);
+  const { minimum, name } = MODES[mode];
+  if (mode === 'advanced' && onlinePlayers(game).length < minimum) {
+    throw new GameError(`至少 ${minimum} 位玩家在線才能選擇${name}。`);
+  }
+  if (game.mode === mode) return;
+  game.mode = mode;
+  log(game, `房主切換為${name}。`, 'join');
 }
 
 export function startGame(game, player, phaseId) {
   requireHost(game, player);
   requirePhase(game, 'lobby', phaseId);
-  const present = game.players.filter((member) => member.connected);
-  if (present.length < MIN_PLAYERS) throw new GameError(`需要至少 ${MIN_PLAYERS} 位玩家在線才能開始。`);
+  const present = onlinePlayers(game);
+  const { minimum, name } = MODES[game.mode];
+  if (present.length < minimum) throw new GameError(`${name}需要至少 ${minimum} 位玩家在線才能開始。`);
 
   game.players = present;
-  const deck = Object.entries(roleCounts(present.length))
+  const deck = Object.entries(roleCounts(present.length, game.mode))
     .flatMap(([role, count]) => Array(count).fill(role));
   for (let index = deck.length - 1; index > 0; index--) {
     const other = randomInt(index + 1);
     [deck[index], deck[other]] = [deck[other], deck[index]];
   }
-  present.forEach((member, index) => { member.role = deck[index]; });
+  present.forEach((member, index) => {
+    member.role = deck[index];
+    member.potions = member.role === 'witch' ? { save: true, poison: true } : null;
+  });
   game.round = 1;
   game.note = '';
   enterPhase(game, 'night');
@@ -123,6 +154,7 @@ export function rematch(game, player, phaseId) {
     member.role = null;
     member.visions = [];
     member.lastProtected = null;
+    member.potions = null;
   }
   game.history = [];
   game.messages = [];
@@ -142,12 +174,33 @@ export function beginVote(game, player, phaseId) {
 export function submitMove(game, player, phaseId, targetId) {
   if (phaseId !== game.phaseId) throw new GameError('階段已切換，請重新確認行動。');
   const kind = actionKind(game, player);
-  if (!kind) throw new GameError('目前無法執行這個行動。');
+  if (!kind || kind === 'witch') throw new GameError('目前無法執行這個行動。');
   if (targetId !== null && !eligibleTargets(game, player, kind).some(({ id }) => id === targetId)) {
     throw new GameError('請選擇一位可指定的玩家。', 400);
   }
   game.moves.set(player.id, targetId);
   advanceIfReady(game);
+}
+
+export function submitPotion(game, player, phaseId, potion, targetId) {
+  requirePhase(game, 'witch', phaseId);
+  if (actionKind(game, player) !== 'witch') throw new GameError('目前無法用藥。');
+
+  const turn = game.witchTurn;
+  if (potion === 'save') {
+    if (!player.potions.save || !turn.attackedId) throw new GameError('目前沒有可救的對象，或解藥已用完。');
+    turn.choice = { potion, targetId: turn.attackedId };
+  } else if (potion === 'poison') {
+    const eligible = eligibleTargets(game, player, 'witch');
+    if (!player.potions.poison || !eligible.some(({ id }) => id === targetId)) {
+      throw new GameError('請選擇一位可下毒的玩家，並確認毒藥尚未使用。', 400);
+    }
+    turn.choice = { potion, targetId };
+  } else if (potion === 'skip') {
+    turn.choice = { potion, targetId: null };
+  } else {
+    throw new GameError('無法辨識這個用藥操作。', 400);
+  }
 }
 
 export function postMessage(game, player, channel, input) {
@@ -169,20 +222,24 @@ export function postMessage(game, player, channel, input) {
 export function advancePhase(game) {
   if (game.phase === 'night') {
     resolveNight(game);
+  } else if (game.phase === 'witch') {
+    resolveWitch(game);
   } else if (game.phase === 'discussion') {
     enterPhase(game, 'vote');
     log(game, `第 ${game.round} 天開始投票。`, 'vote');
   } else if (game.phase === 'vote') {
     resolveVote(game);
+  } else if (game.phase === 'hunter') {
+    resolveHunter(game);
   }
 }
 
 export function viewFor(game, player) {
-  const kind = actionKind(game, player);
   const team = player.role === 'wolf' ? game.players.filter((member) => member.role === 'wolf') : [];
   return {
     code: game.code,
     hostId: game.hostId,
+    mode: game.mode,
     phase: game.phase,
     phaseId: game.phaseId,
     deadline: game.deadline,
@@ -207,12 +264,8 @@ export function viewFor(game, player) {
         ? team.filter(({ id }) => game.moves.has(id)).map(({ id }) => ({ id, targetId: game.moves.get(id) }))
         : [],
       channel: writableChannel(game, player),
-      action: kind ? {
-        kind,
-        targets: eligibleTargets(game, player, kind).map(({ id }) => id),
-        submitted: game.moves.has(player.id),
-        targetId: game.moves.get(player.id) ?? null,
-      } : null,
+      ...(player.role === 'witch' ? { potions: player.potions } : {}),
+      action: actionFor(game, player),
     },
   };
 }
@@ -229,6 +282,8 @@ function enterPhase(game, phase) {
   game.phase = phase;
   game.phaseId++;
   game.moves.clear();
+  if (phase !== 'witch') game.witchTurn = null;
+  if (phase !== 'hunter') game.hunterTurn = null;
   const duration = PHASE_SECONDS[phase];
   game.deadline = duration ? Date.now() + duration * 1000 : null;
 }
@@ -242,11 +297,39 @@ function living(player) {
   return player.alive && !player.left;
 }
 
+function onlinePlayers(game) {
+  return game.players.filter((player) => player.connected && !player.left);
+}
+
 function actionKind(game, player) {
+  if (game.hunterTurn?.playerId === player.id && !player.left) return 'hunter';
   if (!living(player)) return null;
   if (game.phase === 'vote') return 'vote';
-  if (game.phase === 'night' && player.role !== 'villager') return player.role;
+  if (game.phase === 'night' && NIGHT_ROLES.has(player.role)) return player.role;
+  if (game.phase === 'witch' && (player.potions?.save || player.potions?.poison)) return 'witch';
   return null;
+}
+
+function actionFor(game, player) {
+  const kind = actionKind(game, player);
+  if (!kind) return null;
+  const targets = eligibleTargets(game, player, kind).map(({ id }) => id);
+  if (kind === 'witch') {
+    const { attackedId, choice } = game.witchTurn;
+    return {
+      kind,
+      targets: player.potions.poison ? targets : [],
+      attackedId: player.potions.save ? attackedId : null,
+      potion: choice?.potion ?? null,
+      targetId: choice?.potion === 'poison' ? choice.targetId : null,
+    };
+  }
+  return {
+    kind,
+    targets,
+    submitted: game.moves.has(player.id),
+    targetId: game.moves.get(player.id) ?? null,
+  };
 }
 
 function eligibleTargets(game, player, kind) {
@@ -264,6 +347,7 @@ function writableChannel(game, player) {
 }
 
 function advanceIfReady(game) {
+  if (game.phase === 'witch') return;
   const actors = game.players.filter((player) => actionKind(game, player));
   if (actors.length && actors.every(({ id }) => game.moves.has(id))) advancePhase(game);
 }
@@ -293,11 +377,32 @@ function resolveNight(game) {
     seer.visions.push({ round: game.round, name: inspected.name, wolf: inspected.role === 'wolf' });
   }
 
-  const victim = targetId !== protectedId && alive.find(({ id }) => id === targetId);
-  if (victim) victim.alive = false;
-  game.note = victim ? `昨夜，${victim.name} 出局。` : '昨夜平安，沒有人出局。';
-  log(game, `第 ${game.round} 天。${game.note}`, victim ? 'out' : 'day');
-  if (!checkWinner(game)) enterPhase(game, 'discussion');
+  if (game.mode === 'advanced') {
+    game.witchTurn = { attackedId: targetId, choice: null };
+    enterPhase(game, 'witch');
+    return;
+  }
+  finishNight(game, targetId === protectedId ? [] : [targetId]);
+}
+
+function resolveWitch(game) {
+  const { attackedId, choice } = game.witchTurn;
+  const witch = game.players.find((player) => player.role === 'witch' && living(player));
+  if (!choice || !witch || choice.potion === 'skip') {
+    finishNight(game, [attackedId]);
+    return;
+  }
+
+  witch.potions[choice.potion] = false;
+  finishNight(game, choice.potion === 'save' ? [] : [attackedId, choice.targetId]);
+}
+
+function finishNight(game, targets) {
+  const victims = game.players.filter((player) => living(player) && targets.includes(player.id));
+  for (const victim of victims) victim.alive = false;
+  game.note = victims.length ? `昨夜，${victims.map(({ name }) => name).join('、')} 出局。` : '昨夜平安，沒有人出局。';
+  log(game, `第 ${game.round} 天。${game.note}`, victims.length ? 'out' : 'day');
+  finishElimination(game, victims, 'discussion');
 }
 
 function resolveVote(game) {
@@ -307,11 +412,41 @@ function resolveVote(game) {
   if (target) game.note = `${target.name} 以 ${count} 票出局。`;
   else game.note = tied ? '最高票平手，本輪無人出局。' : '本輪無有效票，無人出局。';
   log(game, game.note, target ? 'out' : 'vote');
-  if (!checkWinner(game)) {
+  finishElimination(game, target ? [target] : [], 'night');
+}
+
+function finishElimination(game, victims, nextPhase) {
+  const hunter = victims.find(({ role }) => role === 'hunter');
+  if (hunter) {
+    game.hunterTurn = { playerId: hunter.id, nextPhase };
+    enterPhase(game, 'hunter');
+    log(game, `獵人 ${hunter.name} 可以反擊。`, 'hunter');
+    return;
+  }
+  continueGame(game, nextPhase);
+}
+
+function resolveHunter(game) {
+  const { playerId, nextPhase } = game.hunterTurn;
+  const target = game.players.find((player) => player.id === game.moves.get(playerId) && living(player));
+  if (target) {
+    target.alive = false;
+    const result = `獵人反擊，${target.name} 出局。`;
+    game.note += ` ${result}`;
+    log(game, result, 'out');
+  } else {
+    log(game, '獵人放棄反擊。', 'hunter');
+  }
+  continueGame(game, nextPhase);
+}
+
+function continueGame(game, nextPhase) {
+  if (checkWinner(game)) return;
+  if (nextPhase === 'night') {
     game.round++;
-    enterPhase(game, 'night');
     log(game, `第 ${game.round} 夜開始。`, 'night');
   }
+  enterPhase(game, nextPhase);
 }
 
 function checkWinner(game) {

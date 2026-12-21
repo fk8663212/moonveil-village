@@ -1,5 +1,5 @@
 import { icon } from './icons.mjs';
-import { MAX_PLAYERS, MIN_PLAYERS, NAME_LIMIT, PHASE_SECONDS, ROLES, ROOM_CODE, roleCounts } from './rules.mjs';
+import { MAX_PLAYERS, MIN_PLAYERS, MODES, NAME_LIMIT, PHASE_SECONDS, ROLES, ROOM_CODE, roleCounts } from './rules.mjs';
 
 const $ = (id) => document.getElementById(id);
 const avatarColors = ['violet', 'teal', 'gold', 'rose'];
@@ -10,8 +10,9 @@ const actionText = {
   seer: ['選擇一位其他玩家查驗。', '確認查驗', '跳過'],
   guard: ['選擇一位玩家保護。可保護自己，同一人須隔夜才能再守。', '確認保護', '跳過'],
   vote: ['選擇一位其他玩家投票放逐。', '確認投票', '棄票'],
+  hunter: ['選擇一位存活玩家一起出局，或放棄反擊。', '確認反擊', '放棄反擊'],
 };
-const activityIcons = { join: 'users', night: 'moon', day: 'sun', out: 'flag', vote: 'vote', win: 'crown' };
+const activityIcons = { join: 'users', night: 'moon', day: 'sun', out: 'flag', vote: 'vote', hunter: 'bow', win: 'crown' };
 const rendered = new WeakMap();
 const chatDrafts = new Map();
 
@@ -92,6 +93,18 @@ document.addEventListener('click', (event) => {
       break;
     case 'skip':
       sendAction('move', { targetId: null });
+      break;
+    case 'set-mode':
+      sendAction('set-mode', { mode: button.dataset.gameMode });
+      break;
+    case 'potion-save':
+      sendAction('potion', { potion: 'save' });
+      break;
+    case 'potion-poison':
+      sendAction('potion', { potion: 'poison', targetId: targetDraft });
+      break;
+    case 'potion-skip':
+      sendAction('potion', { potion: 'skip' });
       break;
     case 'copy-code':
       copy(room.code, '已複製房間碼。');
@@ -296,7 +309,7 @@ async function sendAction(type, additional = {}) {
     await post(`/api/rooms/${current.code}/action`, { type, phaseId, ...additional }, current.token);
     if (session === current) {
       if (type === 'leave') closeRoom();
-      if (type === 'move' && room.phaseId === phaseId) targetDraft = undefined;
+      if ((type === 'move' || type === 'potion') && room.phaseId === phaseId) targetDraft = undefined;
     }
   } catch (error) {
     if (session === current) {
@@ -337,11 +350,14 @@ function renderRoom() {
   const online = room.players.filter(({ connected: present, left }) => present && !left).length;
   const alive = room.players.filter((player) => player.alive && !player.left).length;
   const me = playerById(room.you.id);
-  const title = { lobby: '村莊大廳', night: '夜幕降臨', discussion: '天亮了', vote: '村民表決', finished: '對局結束' }[room.phase];
+  const titles = {
+    lobby: '村莊大廳', night: '夜幕降臨', witch: '夜幕降臨', discussion: '天亮了',
+    vote: '村民表決', hunter: '出局結算', finished: '對局結束',
+  };
   const disabled = !connected || actionPending;
   $('connection-banner').hidden = connected;
   patch($('room-heading'), `<div class="room-heading">
-    <div><p class="room-kicker"><i class="dot${connected ? ' online' : ''}"></i>${connected ? '已連線' : '連線中'}<span>·</span> 邀請房間</p><h1>${title}</h1></div>
+    <div><p class="room-kicker"><i class="dot${connected ? ' online' : ''}"></i>${connected ? '已連線' : '連線中'}<span>·</span> ${MODES[room.mode].name}</p><h1>${titles[room.phase]}</h1></div>
     <div class="room-actions">
       <button class="button code-button" type="button" data-command="copy-code" data-focus="copy-code" aria-label="複製房間碼 ${room.code}" title="複製房間碼">${room.code}${icon('copy')}</button>
       ${command('invite', '邀請好友', 'link')}
@@ -360,9 +376,11 @@ function renderRoom() {
 
 function phaseMarkup({ host, online, alive, me, disabled }) {
   if (room.phase === 'lobby') {
-    const ready = online >= MIN_PLAYERS;
+    const { minimum } = MODES[room.mode];
+    const ready = online >= minimum;
     return `${phaseHeading('users', 'violet', ready ? '可以開始了' : '等待玩家入座', '分享房間碼或邀請連結，讓好友在自己的裝置加入。')}
-      <div class="phase-bottom"><small>${online} / ${MAX_PLAYERS} 人在線 · 至少 ${MIN_PLAYERS} 人開局</small>
+      ${host ? modePicker(online, disabled) : ''}
+      <div class="phase-bottom"><small>${online} / ${MAX_PLAYERS} 人在線 · 至少 ${minimum} 人開局</small>
       ${host ? command('start', '開始遊戲', 'arrow-right', 'primary', disabled || !ready) : '<small>等待房主開始</small>'}</div>`;
   }
   if (room.phase === 'finished') {
@@ -381,6 +399,20 @@ function phaseMarkup({ host, online, alive, me, disabled }) {
     return `${phaseHeading('moon', 'violet', `第 ${room.round} 夜`, sub, timer)}
       ${room.round > 1 && room.note ? `<p class="phase-detail">${html(room.note)}</p>` : ''}`;
   }
+  if (room.phase === 'witch') {
+    const action = room.you.action;
+    if (action?.kind === 'witch') {
+      const attacked = playerById(action.attackedId);
+      const prompt = attacked ? `${html(attacked.name)} 遭到狼隊襲擊。` : '今晚沒有可使用解藥的目標。';
+      return `${phaseHeading('flask', 'jade', `第 ${room.round} 夜 · 女巫用藥`, '每晚可用一瓶藥，倒數結束時生效。', timer)}<p class="phase-detail">${prompt}</p>`;
+    }
+    return phaseHeading('moon', 'violet', `第 ${room.round} 夜`, spectator || '夜間行動結算中，請等待天亮。', timer);
+  }
+  if (room.phase === 'hunter') {
+    const canAct = room.you.action?.kind === 'hunter';
+    return `${phaseHeading('bow', 'amber', '獵人反擊', canAct ? actionText.hunter[0] : '等待獵人決定是否反擊。', timer)}
+      <p class="phase-detail">${html(room.note)}</p>`;
+  }
   if (room.phase === 'discussion') {
     return `${phaseHeading('sun', 'gold', `第 ${room.round} 天 · 討論`, spectator || '在村莊廣場分享線索，討論今天要放逐誰。', timer)}
       <p class="phase-detail">${html(room.note)}</p>
@@ -389,6 +421,16 @@ function phaseMarkup({ host, online, alive, me, disabled }) {
   }
   return `${phaseHeading('vote', 'gold', `第 ${room.round} 天 · 投票`, spectator || actionText.vote[0], timer)}
     <p class="phase-detail">已投票 ${room.voteCount} / ${alive} 人 · 最高票平手時無人出局</p>`;
+}
+
+function modePicker(online, disabled) {
+  const options = Object.entries(MODES).map(([id, { name, minimum }]) => {
+    const locked = id === 'advanced' && online < minimum;
+    return `<button type="button" data-command="set-mode" data-game-mode="${id}" data-focus="mode-${id}"
+      aria-pressed="${room.mode === id}"${disabled || locked ? ' disabled' : ''}>${name}</button>`;
+  }).join('');
+  return `<div class="mode-picker"><div><strong>遊戲模式</strong><small>${MODES.advanced.minimum} 人起可選進階模式</small></div>
+    <div class="segmented mode-options" role="group" aria-label="遊戲模式">${options}</div></div>`;
 }
 
 function phaseHeading(symbol, tone, title, subtitle, right = '') {
@@ -421,7 +463,7 @@ function seatsMarkup({ online, alive, disabled }) {
     const visibleSeats = Math.min(MAX_PLAYERS, Math.max(6, Math.ceil(players.length / 3) * 3));
     while (current.length < visibleSeats) current.push(`<li><div class="seat empty"><span class="avatar">${icon('plus')}</span>空座位</div></li>`);
   }
-  const lineup = lobby ? `<div class="role-counts" aria-label="開局角色配置">${Object.entries(roleCounts(Math.max(online, MIN_PLAYERS)))
+  const lineup = lobby ? `<div class="role-counts" aria-label="開局角色配置">${Object.entries(roleCounts(Math.max(online, MODES[room.mode].minimum), room.mode))
     .filter(([, count]) => count)
     .map(([role, count]) => `<span class="badge ${ROLES[role].color}">${ROLES[role].name} × ${count}</span>`).join('')}</div>` : '';
 
@@ -431,6 +473,7 @@ function seatsMarkup({ online, alive, disabled }) {
 
 function actionMarkup(disabled) {
   const { action } = room.you;
+  if (action.kind === 'witch') return potionMarkup(action, disabled);
   const [prompt, confirm, skip] = actionText[action.kind];
   const original = playerById(action.targetId);
   const draft = playerById(targetDraft);
@@ -439,6 +482,23 @@ function actionMarkup(disabled) {
   return `<div class="seat-actions"><p>${hint}</p><div class="phase-actions">
     ${command('skip', skip, '', 'quiet', disabled || (action.submitted && action.targetId === null))}
     ${command('confirm', confirm, 'check', 'primary', disabled || !draft || draft.id === action.targetId)}
+    </div></div>`;
+}
+
+function potionMarkup(action, disabled) {
+  const attacked = playerById(action.attackedId);
+  const poisoned = playerById(action.targetId);
+  const draft = playerById(targetDraft);
+  let hint = room.you.potions.poison ? '選擇一位存活玩家作為下毒目標。' : '本局的毒藥已用完。';
+  if (action.potion === 'save') hint = `已選擇用解藥救 ${html(attacked?.name)}。`;
+  if (action.potion === 'poison') hint = `已選擇對 ${html(poisoned?.name)} 用毒。`;
+  if (action.potion === 'skip') hint = '已選擇本夜不用藥。';
+  if (draft && draft.id !== action.targetId) hint = `選擇了 ${html(draft.name)} 作為下毒目標。`;
+
+  return `<div class="seat-actions"><p>${hint}</p><div class="phase-actions">
+    ${command('potion-skip', '不用藥', '', 'quiet', disabled || action.potion === 'skip')}
+    ${command('potion-save', '用解藥', 'flask', '', disabled || !attacked || action.potion === 'save')}
+    ${command('potion-poison', '確認用毒', 'check', 'primary', disabled || !draft || draft.id === action.targetId)}
     </div></div>`;
 }
 
@@ -462,6 +522,7 @@ function identityMarkup() {
   }
   const protectedPlayer = playerById(you.lastProtected);
   if (protectedPlayer) lines.push(`上一夜守護 <strong>${html(protectedPlayer.name)}</strong>`);
+  if (you.potions) lines.push(`<strong>解藥 × ${Number(you.potions.save)}</strong> · <strong>毒藥 × ${Number(you.potions.poison)}</strong>`);
 
   return `<h2>你的身分</h2><div class="identity-row ${role.color}"><span class="glyph ${role.color}">${icon(role.icon)}</span><div><h3>${role.name}</h3><p>${role.faction}</p></div></div>
     <p class="identity-text">${role.description}</p>${lines.length ? `<ul class="identity-list">${lines.map((line) => `<li>${line}</li>`).join('')}</ul>` : ''}`;
@@ -516,16 +577,18 @@ function updateCountdown() {
 function showRules() {
   showDialog('遊戲規則', `<p>找 ${MIN_PLAYERS}–${MAX_PLAYERS} 位玩家進入同一房間，由房主開始遊戲。</p>
     <ol class="rules-list">
-      <li><strong>入座與發牌</strong>每局都有狼人和預言家，滿 5 人加入守衛，滿 7 人改為兩位狼人。請到「你的身分」查看自己的牌。</li>
+      <li><strong>入座與發牌</strong>基礎模式在 5 人起加入守衛、7 人起有兩位狼人。滿 ${MODES.advanced.minimum} 人時，房主可以選進階模式，配置女巫和獵人。進階 10 人局有三位狼人。請到「你的身分」查看自己的牌。</li>
       <li><strong>夜晚 · ${PHASE_SECONDS.night} 秒</strong>狼人投票選擇要襲擊的玩家，若平票則無人被襲擊。預言家可查驗陣營。守衛可保護自己或其他人，同一人須隔夜才能再守。</li>
+      <li><strong>女巫用藥 · ${PHASE_SECONDS.witch} 秒</strong>每局有一瓶解藥和一瓶毒藥，每晚可用一瓶。解藥能救狼隊當晚的襲擊目標，包含自己。毒藥能讓一位其他存活玩家出局。</li>
       <li><strong>白天 · ${PHASE_SECONDS.discussion} 秒討論 / ${PHASE_SECONDS.vote} 秒投票</strong>存活玩家在廣場討論，再各投一票或棄票。最高票的玩家出局，最高票平手時無人出局。房主可提早開始投票。</li>
+      <li><strong>獵人反擊 · ${PHASE_SECONDS.hunter} 秒</strong>在對局中出局的獵人可帶走一位存活玩家，或放棄反擊。反擊結算後才判定勝負。</li>
       <li><strong>勝利條件</strong>所有狼人出局時，村民陣營獲勝。存活的狼人數達到村民陣營人數時，狼人獲勝。出局後可繼續旁觀。</li>
     </ol>`);
 }
 
 function askLeave() {
   const me = playerById(room.you.id);
-  if (room.phase === 'lobby' || room.phase === 'finished' || !me?.alive) {
+  if (room.phase === 'lobby' || room.phase === 'finished' || (!me?.alive && room.you.action?.kind !== 'hunter')) {
     sendAction('leave');
     return;
   }
@@ -561,7 +624,8 @@ function inviteUrl(code) {
 function roleCards() {
   return Object.values(ROLES).map((role) => `<article class="role-card ${role.color}"><div class="role-card-top">
     <span class="glyph ${role.color}">${icon(role.icon)}</span><span class="badge">${role.faction}</span></div>
-    <h3>${role.name}</h3><p>${role.description}</p></article>`).join('');
+    <div class="role-card-title"><h3>${role.name}</h3>${role.mode ? `<span class="badge">${MODES[role.mode].name}</span>` : ''}</div>
+    <p>${role.description}</p></article>`).join('');
 }
 
 function playerById(id) {

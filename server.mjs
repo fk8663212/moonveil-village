@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import {
   GameError, addPlayer, advancePhase, beginVote, chooseHost, createGame, postMessage,
-  rematch, removePlayer, startGame, submitMove, viewFor,
+  rematch, removePlayer, setMode, startGame, submitMove, submitPotion, viewFor,
 } from './game.mjs';
 import { ROOM_CODE } from './public/rules.mjs';
 
@@ -110,7 +110,7 @@ function handleAction(room, session, body) {
     publish(room);
   }
   const { player } = session;
-  const { type, phaseId, targetId, channel, message } = body;
+  const { type, phaseId, targetId, channel, message, mode, potion } = body;
   if (type === 'leave') {
     dropSession(room, session);
     removePlayer(game, player);
@@ -121,6 +121,9 @@ function handleAction(room, session, body) {
 
   if (!player.connected) throw new GameError('正在恢復連線，請稍後重試。');
   switch (type) {
+    case 'set-mode':
+      setMode(game, player, phaseId, mode);
+      break;
     case 'start':
       startGame(game, player, phaseId);
       break;
@@ -132,6 +135,9 @@ function handleAction(room, session, body) {
       break;
     case 'move':
       submitMove(game, player, phaseId, targetId);
+      break;
+    case 'potion':
+      submitPotion(game, player, phaseId, potion, targetId);
       break;
     case 'message':
       postMessage(game, player, channel, message);
