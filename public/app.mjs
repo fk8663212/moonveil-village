@@ -1,0 +1,622 @@
+import { icon } from './icons.mjs';
+import { MAX_PLAYERS, MIN_PLAYERS, NAME_LIMIT, PHASE_SECONDS, ROLES, ROOM_CODE, roleCounts } from './rules.mjs';
+
+const $ = (id) => document.getElementById(id);
+const avatarColors = ['violet', 'teal', 'gold', 'rose'];
+const sessionKey = 'moonveil-seat';
+const timeFormat = new Intl.DateTimeFormat('zh-Hant', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const actionText = {
+  wolf: ['選擇一位非狼人的玩家襲擊。', '確認襲擊', '跳過'],
+  seer: ['選擇一位其他玩家查驗。', '確認查驗', '跳過'],
+  guard: ['選擇一位玩家保護。可保護自己，同一人須隔夜才能再守。', '確認保護', '跳過'],
+  vote: ['選擇一位其他玩家投票放逐。', '確認投票', '棄票'],
+};
+const activityIcons = { join: 'users', night: 'moon', day: 'sun', out: 'flag', vote: 'vote', win: 'crown' };
+const rendered = new WeakMap();
+const chatDrafts = new Map();
+
+let mode = 'create';
+let session = null;
+let controller = null;
+let room = null;
+let connected = false;
+let clockOffset = 0;
+let targetDraft;
+let activeChannel = 'village';
+let displayedChannel = null;
+let actionPending = false;
+let chatPending = false;
+let entryPending = false;
+let toastTimer;
+
+for (const element of document.querySelectorAll('[data-icon]')) element.innerHTML = icon(element.dataset.icon);
+$('role-cards').innerHTML = roleCards();
+
+const invitedCode = new URL(location.href).searchParams.get('room')?.trim().toUpperCase();
+const previous = storedSession();
+const lastName = getStorage('localStorage', 'moonveil-name');
+if (lastName) $('nickname').value = lastName;
+if (ROOM_CODE.test(invitedCode ?? '')) setEntryMode('join', invitedCode);
+if (previous && (!invitedCode || previous.code === invitedCode)) openRoom(previous);
+
+$('entry-tabs').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-mode]');
+  if (button) setEntryMode(button.dataset.mode);
+});
+$('entry-tabs').addEventListener('keydown', (event) => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  let next = mode === 'create' ? 'join' : 'create';
+  if (event.key === 'Home') next = 'create';
+  if (event.key === 'End') next = 'join';
+  setEntryMode(next);
+  $(`${next}-tab`).focus();
+});
+$('room-code').addEventListener('input', (event) => {
+  event.target.value = event.target.value.toUpperCase().replace(/[^A-Z2-9]/g, '');
+});
+$('entry-form').addEventListener('submit', enterRoom);
+$('chat-form').addEventListener('submit', sendChat);
+$('rules-link').addEventListener('click', showRules);
+$('roles-link').addEventListener('click', (event) => {
+  if (!$('landing').hidden) return;
+  event.preventDefault();
+  showDialog('村莊的角色', `<div class="role-grid">${roleCards()}</div>`);
+});
+$('dialog-close').addEventListener('click', () => $('dialog').close());
+$('home-link').addEventListener('click', (event) => {
+  if (!session) return;
+  event.preventDefault();
+  if (room) askLeave();
+  else closeRoom();
+});
+$('cancel-resume').addEventListener('click', () => closeRoom());
+
+document.addEventListener('click', (event) => {
+  const tab = event.target.closest('#chat-tabs [data-channel]');
+  if (tab) {
+    setChannel(tab.dataset.channel);
+    renderChat();
+    return;
+  }
+  const button = event.target.closest('button[data-command]');
+  if (!button || button.disabled || !room) return;
+  const { command, target } = button.dataset;
+  switch (command) {
+    case 'select':
+      targetDraft = target;
+      renderRoom();
+      break;
+    case 'confirm':
+      sendAction('move', { targetId: targetDraft });
+      break;
+    case 'skip':
+      sendAction('move', { targetId: null });
+      break;
+    case 'copy-code':
+      copy(room.code, '已複製房間碼。');
+      break;
+    case 'invite':
+      copy(inviteUrl(room.code), '已複製邀請連結。');
+      break;
+    case 'ask-leave':
+      askLeave();
+      break;
+    case 'cancel-leave':
+      $('dialog').close();
+      break;
+    case 'leave':
+      $('dialog').close();
+      sendAction('leave');
+      break;
+    case 'start':
+    case 'begin-vote':
+    case 'rematch':
+      sendAction(command);
+      break;
+  }
+});
+
+setInterval(updateCountdown, 250);
+
+function setEntryMode(next, code) {
+  mode = next;
+  const joining = next === 'join';
+  for (const tab of $('entry-tabs').querySelectorAll('button')) {
+    const selected = tab.dataset.mode === mode;
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+  }
+  $('entry-panel').setAttribute('aria-labelledby', `${mode}-tab`);
+  $('room-field').hidden = !joining;
+  $('room-code').required = joining;
+  if (code) $('room-code').value = code;
+  $('enter-label').textContent = joining ? '加入房間' : '建立房間';
+  $('entry-note').hidden = joining;
+  setEntryError('');
+}
+
+function setEntryError(message) {
+  $('entry-error').textContent = message;
+  $('entry-error').hidden = !message;
+}
+
+async function enterRoom(event) {
+  event.preventDefault();
+  if (entryPending) return;
+  const name = $('nickname').value.trim();
+  const code = $('room-code').value.trim().toUpperCase();
+  setEntryError('');
+  if (!name || [...name].length > NAME_LIMIT) {
+    setEntryError(`暱稱須為 1–${NAME_LIMIT} 字。`);
+    $('nickname').focus();
+    return;
+  }
+  if (mode === 'join' && !ROOM_CODE.test(code)) {
+    setEntryError('請輸入有效的 6 碼房間碼。');
+    $('room-code').focus();
+    return;
+  }
+  entryPending = true;
+  $('enter-button').disabled = true;
+  $('enter-label').textContent = '連線中…';
+  try {
+    const entry = await post(mode === 'join' ? `/api/rooms/${code}/join` : '/api/rooms', { name });
+    saveStorage('localStorage', 'moonveil-name', name);
+    openRoom(entry);
+  } catch (error) {
+    setEntryError(error.message);
+  } finally {
+    entryPending = false;
+    $('enter-button').disabled = false;
+    $('enter-label').textContent = mode === 'join' ? '加入房間' : '建立房間';
+  }
+}
+
+function openRoom(entry) {
+  controller?.abort();
+  controller = new AbortController();
+  session = { code: entry.code, token: entry.token };
+  saveStorage('sessionStorage', sessionKey, JSON.stringify(session));
+  history.replaceState(null, '', inviteUrl(session.code));
+  connected = false;
+  room = null;
+  activeChannel = 'village';
+  displayedChannel = null;
+  chatDrafts.clear();
+  $('chat-input').value = '';
+  showScreen(entry.state ? 'room' : 'resume');
+  if (entry.state) applySnapshot(entry.state);
+  watchRoom(session, controller.signal);
+}
+
+function closeRoom(message = '') {
+  const code = session?.code;
+  controller?.abort();
+  controller = null;
+  session = null;
+  room = null;
+  connected = false;
+  saveStorage('sessionStorage', sessionKey, null);
+  history.replaceState(null, '', '/');
+  if ($('dialog').open) $('dialog').close();
+  showScreen('landing');
+  setEntryMode(message ? 'join' : 'create', message ? code : null);
+  setEntryError(message);
+}
+
+function showScreen(screen) {
+  for (const name of ['landing', 'resume', 'room']) $(name).hidden = name !== screen;
+  window.scrollTo(0, 0);
+}
+
+async function watchRoom(current, signal) {
+  let backoff = 500;
+  while (!signal.aborted) {
+    try {
+      const response = await fetch(`/api/rooms/${current.code}/stream`, {
+        headers: { Authorization: `Bearer ${current.token}` },
+        cache: 'no-store',
+        signal,
+      });
+      if (response.status === 401 || response.status === 404) {
+        const result = await response.json();
+        if (!signal.aborted) closeRoom(result.error);
+        return;
+      }
+      if (!response.ok || !response.body) throw new Error('無法讀取房間狀態');
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (!signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done || signal.aborted) break;
+        buffer += decoder.decode(value, { stream: true });
+        let boundary;
+        while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+          const frame = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          if (!frame.startsWith('data: ')) continue;
+          connected = true;
+          backoff = 500;
+          applySnapshot(JSON.parse(frame.slice(6)));
+        }
+      }
+    } catch {
+      // A new stream will return a full snapshot after a network interruption.
+    }
+    if (signal.aborted) return;
+    connected = false;
+    if (room) renderRoom();
+    await new Promise((resolve) => setTimeout(resolve, backoff));
+    backoff = Math.min(5000, backoff * 2);
+  }
+}
+
+function applySnapshot(snapshot) {
+  if (room?.phaseId !== snapshot.phaseId) {
+    targetDraft = undefined;
+    if (activeChannel !== 'history') setChannel(snapshot.phase === 'night' && snapshot.you.role === 'wolf' ? 'wolf' : 'village');
+  }
+  if (!snapshot.you.action?.targets.includes(targetDraft)) targetDraft = undefined;
+  room = snapshot;
+  clockOffset = snapshot.sentAt - Date.now();
+  if ($('room').hidden) showScreen('room');
+  renderRoom();
+}
+
+async function post(path, body, token) {
+  let response;
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error('無法連上伺服器，請確認網路後重試。');
+  }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(result.error ?? '這個操作暫時無法完成。');
+    error.status = response.status;
+    throw error;
+  }
+  return result;
+}
+
+async function sendAction(type, additional = {}) {
+  if (!session || actionPending || (!connected && type !== 'leave')) return;
+  const current = session;
+  const phaseId = room.phaseId;
+  actionPending = true;
+  renderRoom();
+  try {
+    await post(`/api/rooms/${current.code}/action`, { type, phaseId, ...additional }, current.token);
+    if (session === current) {
+      if (type === 'leave') closeRoom();
+      if (type === 'move' && room.phaseId === phaseId) targetDraft = undefined;
+    }
+  } catch (error) {
+    if (session === current) {
+      if (type === 'leave' && [401, 404].includes(error.status)) closeRoom();
+      else toast(error.message, true);
+    }
+  } finally {
+    actionPending = false;
+    if (room) renderRoom();
+  }
+}
+
+async function sendChat(event) {
+  event.preventDefault();
+  if (!connected || chatPending || room?.you.channel !== activeChannel) return;
+  const input = $('chat-input');
+  const draft = input.value;
+  const message = draft.trim();
+  if (!message) return;
+  const current = session;
+  const channel = activeChannel;
+  chatPending = true;
+  renderChat();
+  try {
+    await post(`/api/rooms/${current.code}/action`, { type: 'message', channel, message }, current.token);
+    if (session === current && channel === activeChannel && input.value === draft) input.value = '';
+    if (session === current && channel !== activeChannel && chatDrafts.get(channel) === draft) chatDrafts.delete(channel);
+  } catch (error) {
+    if (session === current) toast(error.message, true);
+  } finally {
+    chatPending = false;
+    if (room) renderChat();
+  }
+}
+
+function renderRoom() {
+  const host = room.hostId === room.you.id;
+  const online = room.players.filter(({ connected: present, left }) => present && !left).length;
+  const alive = room.players.filter((player) => player.alive && !player.left).length;
+  const me = playerById(room.you.id);
+  const title = { lobby: '村莊大廳', night: '夜幕降臨', discussion: '天亮了', vote: '村民表決', finished: '對局結束' }[room.phase];
+  const disabled = !connected || actionPending;
+  $('connection-banner').hidden = connected;
+  patch($('room-heading'), `<div class="room-heading">
+    <div><p class="room-kicker"><i class="dot${connected ? ' online' : ''}"></i>${connected ? '已連線' : '連線中'}<span>·</span> 邀請房間</p><h1>${title}</h1></div>
+    <div class="room-actions">
+      <button class="button code-button" type="button" data-command="copy-code" data-focus="copy-code" aria-label="複製房間碼 ${room.code}" title="複製房間碼">${room.code}${icon('copy')}</button>
+      ${command('invite', '邀請好友', 'link')}
+      ${command('ask-leave', '離開', 'leave', 'quiet', actionPending)}
+    </div>
+  </div>`);
+
+  const phaseCard = $('phase-card');
+  phaseCard.classList.toggle('daylight', ['discussion', 'vote'].includes(room.phase));
+  patch(phaseCard, phaseMarkup({ host, online, alive, me, disabled }));
+  patch($('seats-card'), seatsMarkup({ online, alive, disabled }));
+  patch($('identity-card'), identityMarkup());
+  renderChat();
+  updateCountdown();
+}
+
+function phaseMarkup({ host, online, alive, me, disabled }) {
+  if (room.phase === 'lobby') {
+    const ready = online >= MIN_PLAYERS;
+    return `${phaseHeading('users', 'violet', ready ? '可以開始了' : '等待玩家入座', '分享房間碼或邀請連結，讓好友在自己的裝置加入。')}
+      <div class="phase-bottom"><small>${online} / ${MAX_PLAYERS} 人在線 · 至少 ${MIN_PLAYERS} 人開局</small>
+      ${host ? command('start', '開始遊戲', 'arrow-right', 'primary', disabled || !ready) : '<small>等待房主開始</small>'}</div>`;
+  }
+  if (room.phase === 'finished') {
+    const wolf = room.winner === 'wolf';
+    const reason = wolf ? '存活的狼人數達到村民陣營人數。' : '村莊已找出所有狼人。';
+    return `${phaseHeading('crown', wolf ? 'rose' : 'gold', wolf ? '狼人陣營獲勝' : '村民陣營獲勝', reason)}
+      <p class="phase-detail">${html(room.note || '所有玩家的身分已公開。')}</p>
+      <div class="phase-bottom"><small>所有玩家的身分已公開</small>
+      ${host ? command('rematch', '再開一局', 'refresh', 'primary', disabled) : '<small>等待房主開啟新一局</small>'}</div>`;
+  }
+
+  const timer = `<span class="timer" role="timer" aria-label="階段剩餘時間">${icon('clock')}<span id="countdown">--:--</span></span>`;
+  const spectator = me && !me.alive ? '你已出局，可以觀看對局。' : '';
+  if (room.phase === 'night') {
+    const sub = spectator || (room.you.action ? actionText[room.you.action.kind][0] : '村莊入睡中，請等待天亮。');
+    return `${phaseHeading('moon', 'violet', `第 ${room.round} 夜`, sub, timer)}
+      ${room.round > 1 && room.note ? `<p class="phase-detail">${html(room.note)}</p>` : ''}`;
+  }
+  if (room.phase === 'discussion') {
+    return `${phaseHeading('sun', 'gold', `第 ${room.round} 天 · 討論`, spectator || '在村莊廣場分享線索，討論今天要放逐誰。', timer)}
+      <p class="phase-detail">${html(room.note)}</p>
+      <div class="phase-bottom"><small>倒數結束後會自動開始投票</small>
+      ${host ? command('begin-vote', '開始投票', 'vote', 'primary', disabled) : ''}</div>`;
+  }
+  return `${phaseHeading('vote', 'gold', `第 ${room.round} 天 · 投票`, spectator || actionText.vote[0], timer)}
+    <p class="phase-detail">已投票 ${room.voteCount} / ${alive} 人 · 最高票平手時無人出局</p>`;
+}
+
+function phaseHeading(symbol, tone, title, subtitle, right = '') {
+  return `<div class="phase-top"><div class="phase-heading"><span class="glyph ${tone}">${icon(symbol)}</span><div><h2>${title}</h2><p>${subtitle}</p></div></div>${right}</div>`;
+}
+
+function seatsMarkup({ online, alive, disabled }) {
+  const { players, phase, you } = room;
+  const chosen = targetDraft ?? you.action?.targetId;
+  const current = players.map((player) => {
+    const selectable = you.action?.targets.includes(player.id) ?? false;
+    const selected = selectable && chosen === player.id;
+    const out = player.left || !player.alive;
+    const revealed = player.role ?? (you.team.includes(player.id) ? 'wolf' : null);
+    const status = player.left ? '已離場' : !player.alive ? '已出局' : player.connected ? '在線' : '離線';
+    const details = `<span class="avatar ${avatarColors[player.seat % avatarColors.length]}">${initial(player.name)}</span>
+      <span class="seat-info"><span class="seat-name"><b dir="auto">${html(player.name)}</b>${player.id === room.hostId ? `<span title="房主">${icon('crown')}</span>` : ''}</span>
+      <span class="seat-status"><i class="dot${player.connected && !out ? ' online' : ''}"></i>${status}${player.id === you.id ? ' · 你' : ''}
+      ${revealed ? `<span class="badge ${ROLES[revealed].color}">${ROLES[revealed].name}</span>` : ''}</span></span>
+      ${selected ? `<span class="selection-check">${icon('check')}</span>` : ''}`;
+    const classes = `seat${selectable ? ' selectable' : ''}${selected ? ' selected' : ''}${out ? ' out' : ''}`;
+    if (selectable) {
+      return `<li><button type="button" class="${classes}" data-command="select" data-target="${player.id}" data-focus="seat-${player.id}" aria-pressed="${selected}"${disabled ? ' disabled' : ''}>${details}</button></li>`;
+    }
+    return `<li><div class="${classes}">${details}</div></li>`;
+  });
+
+  const lobby = phase === 'lobby';
+  if (lobby) {
+    const visibleSeats = Math.min(MAX_PLAYERS, Math.max(6, Math.ceil(players.length / 3) * 3));
+    while (current.length < visibleSeats) current.push(`<li><div class="seat empty"><span class="avatar">${icon('plus')}</span>空座位</div></li>`);
+  }
+  const lineup = lobby ? `<div class="role-counts" aria-label="開局角色配置">${Object.entries(roleCounts(Math.max(online, MIN_PLAYERS)))
+    .filter(([, count]) => count)
+    .map(([role, count]) => `<span class="badge ${ROLES[role].color}">${ROLES[role].name} × ${count}</span>`).join('')}</div>` : '';
+
+  return `<div class="panel-heading"><h2>玩家座位</h2><p>${lobby ? `${players.length} / ${MAX_PLAYERS} 已入座` : `${alive} / ${players.length} 存活`}</p></div>
+    <ul class="seats-grid">${current.join('')}</ul>${lineup}${you.action ? actionMarkup(disabled) : ''}`;
+}
+
+function actionMarkup(disabled) {
+  const { action } = room.you;
+  const [prompt, confirm, skip] = actionText[action.kind];
+  const original = playerById(action.targetId);
+  const draft = playerById(targetDraft);
+  let hint = action.submitted ? `已提交${original ? ` · ${html(original.name)}` : ''}，結算前可以更改。` : prompt;
+  if (draft && draft.id !== action.targetId) hint = `選擇了 ${html(draft.name)}。`;
+  return `<div class="seat-actions"><p>${hint}</p><div class="phase-actions">
+    ${command('skip', skip, '', 'quiet', disabled || (action.submitted && action.targetId === null))}
+    ${command('confirm', confirm, 'check', 'primary', disabled || !draft || draft.id === action.targetId)}
+    </div></div>`;
+}
+
+function identityMarkup() {
+  const { you } = room;
+  const role = ROLES[you.role];
+  if (!role) {
+    return `<h2>你的身分</h2><div class="identity-row"><span class="glyph violet">${icon('cards')}</span><div><h3>身分未揭曉</h3><p>開局後會在這裡收到身分牌。</p></div></div>`;
+  }
+
+  const lines = [];
+  const teammates = you.team.filter((id) => id !== you.id).map((id) => playerById(id)?.name);
+  if (teammates.length) lines.push(`隊友 <strong>${teammates.map(html).join('、')}</strong>`);
+  for (const move of you.teamMoves.filter(({ id }) => id !== you.id)) {
+    const actor = playerById(move.id);
+    const target = playerById(move.targetId);
+    lines.push(`${html(actor?.name)}${target ? ` 選擇了 <strong>${html(target.name)}</strong>` : ' 跳過行動'}`);
+  }
+  for (const vision of you.visions) {
+    lines.push(`第 ${vision.round} 夜 · ${html(vision.name)} 屬於 <strong>${vision.wolf ? '狼人陣營' : '村民陣營'}</strong>`);
+  }
+  const protectedPlayer = playerById(you.lastProtected);
+  if (protectedPlayer) lines.push(`上一夜守護 <strong>${html(protectedPlayer.name)}</strong>`);
+
+  return `<h2>你的身分</h2><div class="identity-row ${role.color}"><span class="glyph ${role.color}">${icon(role.icon)}</span><div><h3>${role.name}</h3><p>${role.faction}</p></div></div>
+    <p class="identity-text">${role.description}</p>${lines.length ? `<ul class="identity-list">${lines.map((line) => `<li>${line}</li>`).join('')}</ul>` : ''}`;
+}
+
+function setChannel(channel) {
+  if (channel === activeChannel) return;
+  chatDrafts.set(activeChannel, $('chat-input').value);
+  activeChannel = channel;
+  $('chat-input').value = chatDrafts.get(channel) ?? '';
+}
+
+function renderChat() {
+  const tabs = [['village', '村莊']];
+  if (room.you.role === 'wolf') tabs.push(['wolf', '狼隊']);
+  tabs.push(['history', '事件紀錄']);
+  if (!tabs.some(([id]) => id === activeChannel)) setChannel('village');
+  patch($('chat-tabs'), tabs.map(([id, label]) => `<button type="button" data-channel="${id}" data-focus="chat-${id}" aria-pressed="${id === activeChannel}">${label}</button>`).join(''));
+
+  const log = $('chat-log');
+  const follow = displayedChannel !== activeChannel || log.scrollHeight - log.scrollTop - log.clientHeight < 30;
+  let markup;
+  if (activeChannel === 'history') {
+    markup = room.history.map((entry) => `<div class="timeline">${icon(activityIcons[entry.kind])}<p>${html(entry.text)}</p></div>`).join('');
+  } else {
+    markup = room.messages.filter(({ channel }) => channel === activeChannel).map((entry) => `<div class="chat-message">
+      <span class="avatar ${avatarColors[entry.seat % avatarColors.length]}">${initial(entry.name)}</span>
+      <div><div class="chat-meta"><b dir="auto">${html(entry.name)}</b><time datetime="${new Date(entry.time).toISOString()}">${timeFormat.format(entry.time)}</time></div>
+      <p dir="auto">${html(entry.message)}</p></div></div>`).join('');
+  }
+  patch(log, markup || '<p class="empty-log">這裡還沒有任何訊息。</p>');
+  if (follow) log.scrollTop = log.scrollHeight;
+  displayedChannel = activeChannel;
+
+  const canWrite = room.you.channel === activeChannel;
+  $('chat-form').hidden = !canWrite;
+  $('chat-input').disabled = !connected;
+  $('chat-send').disabled = !connected || chatPending;
+  const hint = $('chat-hint');
+  hint.hidden = canWrite;
+  hint.textContent = activeChannel === 'history' ? '重要事件會記在這裡。' : '這個頻道目前只能閱讀。';
+}
+
+function updateCountdown() {
+  const target = $('countdown');
+  if (!target || !room?.deadline) return;
+  const seconds = Math.max(0, Math.ceil((room.deadline - Date.now() - clockOffset) / 1000));
+  target.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  target.parentElement.classList.toggle('urgent', seconds <= 10);
+}
+
+function showRules() {
+  showDialog('遊戲規則', `<p>找 ${MIN_PLAYERS}–${MAX_PLAYERS} 位玩家進入同一房間，由房主開始遊戲。</p>
+    <ol class="rules-list">
+      <li><strong>入座與發牌</strong>每局都有狼人和預言家，滿 5 人加入守衛，滿 7 人改為兩位狼人。請到「你的身分」查看自己的牌。</li>
+      <li><strong>夜晚 · ${PHASE_SECONDS.night} 秒</strong>狼人投票選擇要襲擊的玩家，若平票則無人被襲擊。預言家可查驗陣營。守衛可保護自己或其他人，同一人須隔夜才能再守。</li>
+      <li><strong>白天 · ${PHASE_SECONDS.discussion} 秒討論 / ${PHASE_SECONDS.vote} 秒投票</strong>存活玩家在廣場討論，再各投一票或棄票。最高票的玩家出局，最高票平手時無人出局。房主可提早開始投票。</li>
+      <li><strong>勝利條件</strong>所有狼人出局時，村民陣營獲勝。存活的狼人數達到村民陣營人數時，狼人獲勝。出局後可繼續旁觀。</li>
+    </ol>`);
+}
+
+function askLeave() {
+  const me = playerById(room.you.id);
+  if (room.phase === 'lobby' || room.phase === 'finished' || !me?.alive) {
+    sendAction('leave');
+    return;
+  }
+  showDialog('離開這一局？', `<p>離開房間後，你的座位將退出這局遊戲。</p><div class="dialog-actions">
+    ${command('cancel-leave', '繼續遊戲')}${command('leave', '離開房間', 'leave', 'danger')}</div>`);
+}
+
+function showDialog(title, content) {
+  $('dialog-title').textContent = title;
+  $('dialog-content').innerHTML = content;
+  if (!$('dialog').open) $('dialog').showModal();
+}
+
+async function copy(value, confirmation) {
+  try {
+    await navigator.clipboard.writeText(value);
+    toast(confirmation);
+  } catch {
+    showDialog('分享房間', '<p>請複製下方內容並分享給好友。</p><input id="manual-copy" class="manual-copy" aria-label="可複製的房間資訊" readonly>');
+    const input = $('manual-copy');
+    input.value = value;
+    input.focus();
+    input.select();
+  }
+}
+
+function inviteUrl(code) {
+  const url = new URL('/', location.origin);
+  url.searchParams.set('room', code);
+  return url.href;
+}
+
+function roleCards() {
+  return Object.values(ROLES).map((role) => `<article class="role-card ${role.color}"><div class="role-card-top">
+    <span class="glyph ${role.color}">${icon(role.icon)}</span><span class="badge">${role.faction}</span></div>
+    <h3>${role.name}</h3><p>${role.description}</p></article>`).join('');
+}
+
+function playerById(id) {
+  return room.players.find((player) => player.id === id);
+}
+
+function command(name, label, symbol = '', type = '', disabled = false) {
+  return `<button class="button ${type}" type="button" data-command="${name}" data-focus="${name}"${disabled ? ' disabled' : ''}>${symbol ? icon(symbol) : ''}${label}</button>`;
+}
+
+function toast(message, error = false) {
+  const element = $('toast');
+  clearTimeout(toastTimer);
+  element.textContent = message;
+  element.classList.toggle('error', error);
+  element.hidden = false;
+  toastTimer = setTimeout(() => { element.hidden = true; }, 3600);
+}
+
+function patch(element, markup) {
+  if (rendered.get(element) === markup) return;
+  const focused = element.contains(document.activeElement) ? document.activeElement.dataset?.focus : null;
+  rendered.set(element, markup);
+  element.innerHTML = markup;
+  if (focused) element.querySelector(`[data-focus="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
+function initial(name) {
+  return html([...name][0]);
+}
+
+function html(value) {
+  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
+}
+
+function storedSession() {
+  try {
+    const entry = JSON.parse(getStorage('sessionStorage', sessionKey));
+    if (ROOM_CODE.test(entry?.code ?? '') && /^[\w-]{43}$/.test(entry.token ?? '')) return entry;
+  } catch {
+    // A new room can be joined when browser storage is unavailable.
+  }
+  return null;
+}
+
+function getStorage(store, key) {
+  try { return window[store].getItem(key); } catch { return null; }
+}
+
+function saveStorage(store, key, value) {
+  try {
+    if (value === null) window[store].removeItem(key);
+    else window[store].setItem(key, value);
+  } catch {
+    // The room remains playable without persistence across reloads.
+  }
+}

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10111b">
+  <meta name="description" content="霧月村是 4–10 人的線上狼人殺。開一間房，邀請好友一起推理、討論與投票。">
+  <title>霧月村 · 線上狼人殺</title>
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="preload" href="/assets/moonveil.webp" as="image">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-content">
+      <a class="brand" id="home-link" href="/">
+        <img src="/assets/icon.svg" alt="" width="40" height="40">
+        <span>霧月村</span>
+      </a>
+      <nav aria-label="遊戲資訊">
+        <button class="nav-link" id="rules-link" type="button"><span data-icon="book"></span>遊戲規則</button>
+        <a class="nav-link" id="roles-link" href="#roles"><span data-icon="cards"></span>角色一覽</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell">
+    <aside id="resume" class="resume-state" hidden>
+      <span class="spinner" aria-hidden="true"></span>
+      <h1>正在回到村莊</h1>
+      <p>連線後會恢復你的座位和目前進度。</p>
+      <button class="button quiet" id="cancel-resume" type="button">返回首頁</button>
+    </aside>
+
+    <div id="landing">
+      <div class="landing-grid">
+        <section class="hero" aria-labelledby="hero-title">
+          <div class="hero-content">
+            <span class="eyebrow"><span data-icon="moon"></span>線上狼人殺</span>
+            <h1 id="hero-title">天黑，<br><em>請閉眼。</em></h1>
+            <p>和好友一起推理、討論與投票，<br>在下一次天黑前找出狼人。</p>
+            <div class="hero-facts">
+              <span><span data-icon="users"></span>4–10 位玩家</span>
+              <span><span data-icon="sparkle"></span>免註冊</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="entry panel" aria-labelledby="entry-title">
+          <div class="entry-heading">
+            <span class="glyph violet" data-icon="door"></span>
+            <div>
+              <h2 id="entry-title">進入村莊</h2>
+              <p>開一間房，或加入好友的對局。</p>
+            </div>
+          </div>
+
+          <div class="segmented" role="tablist" aria-label="進入方式" id="entry-tabs">
+            <button type="button" role="tab" id="create-tab" aria-selected="true" aria-controls="entry-panel" data-mode="create">建立房間</button>
+            <button type="button" role="tab" id="join-tab" aria-selected="false" aria-controls="entry-panel" data-mode="join" tabindex="-1">加入房間</button>
+          </div>
+
+          <div id="entry-panel" role="tabpanel" aria-labelledby="create-tab">
+            <form id="entry-form">
+              <label class="field" for="nickname">
+                <span>你的暱稱</span>
+                <span class="input-wrap"><span data-icon="user"></span><input id="nickname" name="nickname" placeholder="輸入暱稱" maxlength="32" autocomplete="nickname" required></span>
+              </label>
+              <label class="field" for="room-code" id="room-field" hidden>
+                <span>房間碼</span>
+                <span class="input-wrap"><span data-icon="key"></span><input id="room-code" name="room" placeholder="輸入 6 碼房間碼" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false"></span>
+              </label>
+              <p class="form-error" id="entry-error" role="alert" hidden></p>
+              <button class="button primary" id="enter-button" type="submit"><span id="enter-label">建立房間</span><span data-icon="arrow-right"></span></button>
+            </form>
+          </div>
+
+          <p class="entry-note" id="entry-note"><span data-icon="link"></span>建立後可分享房間碼與邀請連結</p>
+        </section>
+      </div>
+
+      <section class="roles-section" id="roles" aria-labelledby="roles-title">
+        <div class="section-heading">
+          <h2 id="roles-title">村莊的角色</h2>
+          <p>開局時，系統會為每位玩家隨機分配身分。</p>
+        </div>
+        <div class="role-grid" id="role-cards"></div>
+      </section>
+    </div>
+
+    <div id="room" class="room" hidden>
+      <div id="room-heading"></div>
+      <div class="connection-banner" id="connection-banner" role="status" hidden><span class="spinner" aria-hidden="true"></span>正在連線，請稍候。</div>
+      <div class="room-grid">
+        <div class="room-main">
+          <section id="phase-card" class="phase-card panel" aria-label="目前階段"></section>
+          <section id="seats-card" class="seats-card panel" aria-label="玩家座位"></section>
+        </div>
+        <aside class="room-side" aria-label="身分與聊天">
+          <section id="identity-card" class="identity-card panel" aria-label="你的身分"></section>
+          <section class="chat-card panel" aria-labelledby="chat-title">
+            <h2 id="chat-title"><span data-icon="message"></span>村莊廣場</h2>
+            <div class="chat-tabs" id="chat-tabs" role="group" aria-label="聊天頻道"></div>
+            <div class="chat-log" id="chat-log" role="log" aria-live="polite" tabindex="0"></div>
+            <form class="chat-form" id="chat-form">
+              <input id="chat-input" maxlength="300" autocomplete="off" aria-label="聊天訊息" placeholder="輸入訊息…" required>
+              <button class="button primary icon-button" id="chat-send" aria-label="送出訊息"><span data-icon="send"></span></button>
+            </form>
+            <p class="chat-hint" id="chat-hint" hidden></p>
+          </section>
+        </aside>
+      </div>
+    </div>
+
+    <noscript><p class="form-error">請啟用 JavaScript 後再進入村莊。</p></noscript>
+  </main>
+
+  <dialog id="dialog" class="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-header">
+      <h2 id="dialog-title"></h2>
+      <button type="button" class="button quiet icon-button" id="dialog-close" aria-label="關閉"><span data-icon="close"></span></button>
+    </div>
+    <div id="dialog-content"></div>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
