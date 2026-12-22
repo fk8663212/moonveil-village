@@ -19,6 +19,7 @@ const files = await Promise.all([
   ['/app.mjs', 'app.mjs', 'text/javascript; charset=utf-8'],
   ['/rules.mjs', 'rules.mjs', 'text/javascript; charset=utf-8'],
   ['/icons.mjs', 'icons.mjs', 'text/javascript; charset=utf-8'],
+  ['/vendor/qrcode.mjs', 'vendor/qrcode.mjs', 'text/javascript; charset=utf-8'],
   ['/assets/icon.svg', 'assets/icon.svg', 'image/svg+xml'],
   ['/assets/moonveil.webp', 'assets/moonveil.webp', 'image/webp'],
   ...Object.values(ROLES).map(({ card }) => [card, card.slice(1), 'image/webp']),

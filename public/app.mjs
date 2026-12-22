@@ -3,6 +3,7 @@ import {
   MAX_PLAYERS, MIN_PLAYERS, MODES, NAME_LIMIT, PHASE_SECONDS, ROLES, ROOM_CODE,
   boardLimits, countRoles, customRoleError, roleCounts,
 } from './rules.mjs';
+import qrcode from './vendor/qrcode.mjs';
 
 const $ = (id) => document.getElementById(id);
 const avatarColors = ['violet', 'teal', 'gold', 'rose'];
@@ -118,8 +119,13 @@ document.addEventListener('click', (event) => {
       copy(room.code, '已複製房間碼。');
       break;
     case 'invite':
-      copy(inviteUrl(room.code), '已複製邀請連結。');
+      showInvitation();
       break;
+    case 'copy-invite': {
+      const input = $('invite-link');
+      copy(input.value, '已複製邀請連結。', input);
+      break;
+    }
     case 'ask-leave':
       askLeave();
       break;
@@ -733,16 +739,68 @@ function askLeave() {
 function showDialog(title, content, variant) {
   $('dialog').classList.toggle('role-dialog', variant === 'role-dialog');
   $('dialog').classList.toggle('board-dialog', variant === 'board-dialog');
+  $('dialog').classList.toggle('invite-dialog', variant === 'invite-dialog');
   $('dialog-title').textContent = title;
   $('dialog-content').innerHTML = content;
   if (!$('dialog').open) $('dialog').showModal();
 }
 
-async function copy(value, confirmation) {
+function showInvitation() {
+  const { code } = room;
+  const url = inviteUrl(code);
+  const { hostname } = location;
+  const loopback = hostname === 'localhost' || hostname === '[::1]' || /^127\.(?:\d+\.){2}\d+$/.test(hostname);
+  showDialog('邀請好友', `<div class="invite-share">
+    <div class="invite-code"><span>房間碼</span><strong>${code}</strong></div>
+    <canvas id="invite-qr" class="invite-qr" role="img" aria-label="加入房間 ${code} 的 QR Code"></canvas>
+    <p>掃描後輸入暱稱即可加入。</p>
+    ${loopback ? '<p class="invite-note">手機掃碼時，請先用主機的區網或公開網址開啟這個房間。</p>' : ''}
+    <div class="invite-link-row">
+      <input id="invite-link" type="text" aria-label="邀請連結" readonly>
+      ${command('copy-invite', '複製連結', 'copy', 'primary')}
+    </div>
+    <p id="invite-feedback" class="invite-feedback" role="status"></p>
+    </div>`, 'invite-dialog');
+  $('invite-link').value = url;
+  drawInviteQr($('invite-qr'), url);
+}
+
+function drawInviteQr(canvas, url) {
+  const qr = qrcode(0, 'M');
+  qr.addData(url);
+  qr.make();
+
+  const size = qr.getModuleCount();
+  const margin = 4;
+  const scale = 8;
+  const pixels = (size + margin * 2) * scale;
+  canvas.width = pixels;
+  canvas.height = pixels;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, pixels, pixels);
+  context.fillStyle = '#000';
+  for (let row = 0; row < size; row++) {
+    for (let col = 0; col < size; col++) {
+      if (qr.isDark(row, col)) context.fillRect((col + margin) * scale, (row + margin) * scale, scale, scale);
+    }
+  }
+}
+
+async function copy(value, confirmation, field = null) {
+  const feedback = field ? $('invite-feedback') : null;
   try {
     await navigator.clipboard.writeText(value);
-    toast(confirmation);
+    if (feedback) feedback.textContent = confirmation;
+    else toast(confirmation);
   } catch {
+    if (field) {
+      if (!field.isConnected || !$('dialog').open) return;
+      field.focus();
+      field.select();
+      feedback.textContent = '連結已選取，可使用裝置的複製功能。';
+      return;
+    }
     showDialog('分享房間', '<p>請複製下方內容並分享給好友。</p><input id="manual-copy" class="manual-copy" aria-label="可複製的房間資訊" readonly>');
     const input = $('manual-copy');
     input.value = value;

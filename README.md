@@ -12,6 +12,10 @@ node server.mjs
 
 開啟 [http://localhost:3000](http://localhost:3000)，輸入暱稱後建立房間。好友在同一站輸入 6 碼房間碼，或直接開啟邀請連結。至少 4 人在線時，房主可以開局。
 
+在房間按「邀請好友」可顯示 QR Code。好友掃描後，房間碼會自動帶入加入頁。QR Code 使用目前的遊戲網址，跨裝置時請從其他玩家可連線的區網或公開網址開啟房間。
+
+QR Code 由隨專案提供的 qrcode-generator 2.0.4 在瀏覽器內產生。[上游專案](https://github.com/kazuhikoarase/qrcode-generator) · [MIT 授權](public/vendor/qrcode.LICENSE.txt)
+
 房主可在大廳開啟「角色配置」，預覽板子並設定這局的座位數與角色。
 
 同一個區域網路內，請從伺服器電腦的區網 IP 開啟網站，例如 `http://192.168.1.12:3000`。跨網路遊玩時，可把這個資料夾部署到支援 Node.js 的主機，用 `node server.mjs` 啟動並分享主機的 HTTPS 網址。伺服器讀取 `PORT` 環境變數，預設使用 3000。若有反向代理，請讓 `/api/rooms/*/stream` 的即時串流通過代理並停用回應緩衝。
