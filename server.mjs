@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import {
   GameError, addPlayer, advancePhase, beginVote, chooseHost, createGame, postMessage,
-  rematch, removePlayer, setMode, startGame, submitMove, submitPotion, viewFor,
+  readyForNight, rematch, removePlayer, revealRole, setMode, startGame, submitMove, submitPotion, viewFor,
 } from './game.mjs';
-import { ROOM_CODE } from './public/rules.mjs';
+import { ROLES, ROOM_CODE } from './public/rules.mjs';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_LIMIT = 200;
@@ -21,6 +21,7 @@ const files = await Promise.all([
   ['/icons.mjs', 'icons.mjs', 'text/javascript; charset=utf-8'],
   ['/assets/icon.svg', 'assets/icon.svg', 'image/svg+xml'],
   ['/assets/moonveil.webp', 'assets/moonveil.webp', 'image/webp'],
+  ...Object.values(ROLES).map(({ card }) => [card, card.slice(1), 'image/webp']),
 ].map(async ([path, file, type]) => [path, {
   type,
   data: await readFile(new URL(`./public/${file}`, import.meta.url)),
@@ -110,7 +111,7 @@ function handleAction(room, session, body) {
     publish(room);
   }
   const { player } = session;
-  const { type, phaseId, targetId, channel, message, mode, potion } = body;
+  const { type, phaseId, dealId, targetId, channel, message, mode, potion } = body;
   if (type === 'leave') {
     dropSession(room, session);
     removePlayer(game, player);
@@ -126,6 +127,12 @@ function handleAction(room, session, body) {
       break;
     case 'start':
       startGame(game, player, phaseId);
+      break;
+    case 'reveal-role':
+      revealRole(game, player, dealId);
+      break;
+    case 'deal-ready':
+      readyForNight(game, player, phaseId);
       break;
     case 'rematch':
       rematch(game, player, phaseId);

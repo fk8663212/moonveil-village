@@ -12,7 +12,7 @@ const actionText = {
   vote: ['選擇一位其他玩家投票放逐。', '確認投票', '棄票'],
   hunter: ['選擇一位存活玩家一起出局，或放棄反擊。', '確認反擊', '放棄反擊'],
 };
-const activityIcons = { join: 'users', night: 'moon', day: 'sun', out: 'flag', vote: 'vote', hunter: 'bow', win: 'crown' };
+const activityIcons = { join: 'users', deal: 'cards', night: 'moon', day: 'sun', out: 'flag', vote: 'vote', hunter: 'bow', win: 'crown' };
 const rendered = new WeakMap();
 const chatDrafts = new Map();
 
@@ -28,6 +28,7 @@ let displayedChannel = null;
 let actionPending = false;
 let chatPending = false;
 let entryPending = false;
+let animateFlip = false;
 let toastTimer;
 
 for (const element of document.querySelectorAll('[data-icon]')) element.innerHTML = icon(element.dataset.icon);
@@ -62,7 +63,7 @@ $('rules-link').addEventListener('click', showRules);
 $('roles-link').addEventListener('click', (event) => {
   if (!$('landing').hidden) return;
   event.preventDefault();
-  showDialog('村莊的角色', `<div class="role-grid">${roleCards()}</div>`);
+  showDialog('村莊的角色', `<div class="role-grid">${roleCards()}</div>`, 'role-dialog');
 });
 $('dialog-close').addEventListener('click', () => $('dialog').close());
 $('home-link').addEventListener('click', (event) => {
@@ -97,6 +98,9 @@ document.addEventListener('click', (event) => {
     case 'set-mode':
       sendAction('set-mode', { mode: button.dataset.gameMode });
       break;
+    case 'reveal-role':
+      sendAction('reveal-role', { dealId: room.dealId });
+      break;
     case 'potion-save':
       sendAction('potion', { potion: 'save' });
       break;
@@ -123,6 +127,7 @@ document.addEventListener('click', (event) => {
       sendAction('leave');
       break;
     case 'start':
+    case 'deal-ready':
     case 'begin-vote':
     case 'rematch':
       sendAction(command);
@@ -268,6 +273,9 @@ async function watchRoom(current, signal) {
 }
 
 function applySnapshot(snapshot) {
+  const enteringDeal = snapshot.phase === 'deal' && room?.dealId !== snapshot.dealId;
+  if (enteringDeal) animateFlip = false;
+  if (snapshot.phase === 'deal' && room?.dealId === snapshot.dealId && !room.you.role && snapshot.you.role) animateFlip = true;
   if (room?.phaseId !== snapshot.phaseId) {
     targetDraft = undefined;
     if (activeChannel !== 'history') setChannel(snapshot.phase === 'night' && snapshot.you.role === 'wolf' ? 'wolf' : 'village');
@@ -277,6 +285,7 @@ function applySnapshot(snapshot) {
   clockOffset = snapshot.sentAt - Date.now();
   if ($('room').hidden) showScreen('room');
   renderRoom();
+  if (enteringDeal) window.scrollTo(0, 0);
 }
 
 async function post(path, body, token) {
@@ -351,7 +360,7 @@ function renderRoom() {
   const alive = room.players.filter((player) => player.alive && !player.left).length;
   const me = playerById(room.you.id);
   const titles = {
-    lobby: '村莊大廳', night: '夜幕降臨', witch: '夜幕降臨', discussion: '天亮了',
+    lobby: '村莊大廳', deal: '發放身分牌', night: '夜幕降臨', witch: '夜幕降臨', discussion: '天亮了',
     vote: '村民表決', hunter: '出局結算', finished: '對局結束',
   };
   const disabled = !connected || actionPending;
@@ -365,13 +374,46 @@ function renderRoom() {
     </div>
   </div>`);
 
+  const dealing = room.phase === 'deal';
+  $('deal-panel').hidden = !dealing;
+  $('room-grid').hidden = dealing;
+  if (dealing) {
+    renderDeal(alive, disabled);
+    updateCountdown();
+    return;
+  }
+
   const phaseCard = $('phase-card');
   phaseCard.classList.toggle('daylight', ['discussion', 'vote'].includes(room.phase));
   patch(phaseCard, phaseMarkup({ host, online, alive, me, disabled }));
   patch($('seats-card'), seatsMarkup({ online, alive, disabled }));
-  patch($('identity-card'), identityMarkup());
+  patch($('identity-card'), identityMarkup(disabled));
   renderChat();
   updateCountdown();
+}
+
+function renderDeal(alive, disabled) {
+  const role = ROLES[room.you.role];
+  const card = $('deal-card');
+  const focusedCard = card.contains(document.activeElement);
+  if (role) {
+    patch(card, `<div class="flip-card"><div class="flip-inner${animateFlip ? ' flipping' : ''}">
+      ${cardBack('flip-back')}<div class="flip-front">${cardArt(role)}</div>
+    </div></div>`);
+    patch($('deal-details'), `<span class="badge ${role.color}">${icon(role.icon)}${role.faction}</span>
+      <h2 id="deal-title" tabindex="-1">你是${role.name}</h2><p>${role.description}</p>`);
+    patch($('deal-controls'), command('deal-ready', room.you.ready ? '已準備好' : '我準備好了', 'check', 'primary', disabled || room.you.ready));
+    if (focusedCard) $('deal-title').focus({ preventScroll: true });
+  } else {
+    patch(card, `<button class="flip-trigger" type="button" data-command="reveal-role" data-focus="reveal-role">
+      ${cardBack()}<span class="flip-label">${icon('refresh')}翻開身分牌</span>
+    </button>`);
+    card.querySelector('button').disabled = disabled;
+    patch($('deal-details'), `<h2 id="deal-title">查看你的身分</h2><p>點擊卡背翻牌。這張牌只會在你的畫面顯示。</p>`);
+    patch($('deal-controls'), '');
+  }
+  const progress = `${room.readyCount} / ${alive} 人已準備 · 倒數結束後進入第一夜`;
+  if ($('deal-progress').textContent !== progress) $('deal-progress').textContent = progress;
 }
 
 function phaseMarkup({ host, online, alive, me, disabled }) {
@@ -394,8 +436,9 @@ function phaseMarkup({ host, online, alive, me, disabled }) {
 
   const timer = `<span class="timer" role="timer" aria-label="階段剩餘時間">${icon('clock')}<span id="countdown">--:--</span></span>`;
   const spectator = me && !me.alive ? '你已出局，可以觀看對局。' : '';
+  const facedown = room.dealId !== null && !room.you.role ? '到「你的身分」翻牌後即可行動。' : '';
   if (room.phase === 'night') {
-    const sub = spectator || (room.you.action ? actionText[room.you.action.kind][0] : '村莊入睡中，請等待天亮。');
+    const sub = spectator || facedown || (room.you.action ? actionText[room.you.action.kind][0] : '村莊入睡中，請等待天亮。');
     return `${phaseHeading('moon', 'violet', `第 ${room.round} 夜`, sub, timer)}
       ${room.round > 1 && room.note ? `<p class="phase-detail">${html(room.note)}</p>` : ''}`;
   }
@@ -406,11 +449,11 @@ function phaseMarkup({ host, online, alive, me, disabled }) {
       const prompt = attacked ? `${html(attacked.name)} 遭到狼隊襲擊。` : '今晚沒有可使用解藥的目標。';
       return `${phaseHeading('flask', 'jade', `第 ${room.round} 夜 · 女巫用藥`, '每晚可用一瓶藥，倒數結束時生效。', timer)}<p class="phase-detail">${prompt}</p>`;
     }
-    return phaseHeading('moon', 'violet', `第 ${room.round} 夜`, spectator || '夜間行動結算中，請等待天亮。', timer);
+    return phaseHeading('moon', 'violet', `第 ${room.round} 夜`, spectator || facedown || '夜間行動結算中，請等待天亮。', timer);
   }
   if (room.phase === 'hunter') {
     const canAct = room.you.action?.kind === 'hunter';
-    return `${phaseHeading('bow', 'amber', '獵人反擊', canAct ? actionText.hunter[0] : '等待獵人決定是否反擊。', timer)}
+    return `${phaseHeading('bow', 'amber', '獵人反擊', canAct ? actionText.hunter[0] : facedown || '等待獵人決定是否反擊。', timer)}
       <p class="phase-detail">${html(room.note)}</p>`;
   }
   if (room.phase === 'discussion') {
@@ -419,7 +462,7 @@ function phaseMarkup({ host, online, alive, me, disabled }) {
       <div class="phase-bottom"><small>倒數結束後會自動開始投票</small>
       ${host ? command('begin-vote', '開始投票', 'vote', 'primary', disabled) : ''}</div>`;
   }
-  return `${phaseHeading('vote', 'gold', `第 ${room.round} 天 · 投票`, spectator || actionText.vote[0], timer)}
+  return `${phaseHeading('vote', 'gold', `第 ${room.round} 天 · 投票`, spectator || facedown || actionText.vote[0], timer)}
     <p class="phase-detail">已投票 ${room.voteCount} / ${alive} 人 · 最高票平手時無人出局</p>`;
 }
 
@@ -502,10 +545,14 @@ function potionMarkup(action, disabled) {
     </div></div>`;
 }
 
-function identityMarkup() {
+function identityMarkup(disabled) {
   const { you } = room;
   const role = ROLES[you.role];
   if (!role) {
+    if (room.dealId !== null) {
+      return `<h2>你的身分</h2><div class="identity-row">${cardBack('identity-art')}
+        ${command('reveal-role', '翻開身分牌', 'refresh', 'primary', disabled)}</div>`;
+    }
     return `<h2>你的身分</h2><div class="identity-row"><span class="glyph violet">${icon('cards')}</span><div><h3>身分未揭曉</h3><p>開局後會在這裡收到身分牌。</p></div></div>`;
   }
 
@@ -524,8 +571,9 @@ function identityMarkup() {
   if (protectedPlayer) lines.push(`上一夜守護 <strong>${html(protectedPlayer.name)}</strong>`);
   if (you.potions) lines.push(`<strong>解藥 × ${Number(you.potions.save)}</strong> · <strong>毒藥 × ${Number(you.potions.poison)}</strong>`);
 
-  return `<h2>你的身分</h2><div class="identity-row ${role.color}"><span class="glyph ${role.color}">${icon(role.icon)}</span><div><h3>${role.name}</h3><p>${role.faction}</p></div></div>
-    <p class="identity-text">${role.description}</p>${lines.length ? `<ul class="identity-list">${lines.map((line) => `<li>${line}</li>`).join('')}</ul>` : ''}`;
+  return `<h2>你的身分</h2><div class="identity-row ${role.color}"><div class="identity-art">${cardArt(role)}</div>
+    <div><h3>${role.name}</h3><p>${role.faction}</p><p class="identity-text">${role.description}</p></div></div>
+    ${lines.length ? `<ul class="identity-list">${lines.map((line) => `<li>${line}</li>`).join('')}</ul>` : ''}`;
 }
 
 function setChannel(channel) {
@@ -567,7 +615,7 @@ function renderChat() {
 }
 
 function updateCountdown() {
-  const target = $('countdown');
+  const target = $(room?.phase === 'deal' ? 'deal-countdown' : 'countdown');
   if (!target || !room?.deadline) return;
   const seconds = Math.max(0, Math.ceil((room.deadline - Date.now() - clockOffset) / 1000));
   target.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
@@ -577,7 +625,7 @@ function updateCountdown() {
 function showRules() {
   showDialog('遊戲規則', `<p>找 ${MIN_PLAYERS}–${MAX_PLAYERS} 位玩家進入同一房間，由房主開始遊戲。</p>
     <ol class="rules-list">
-      <li><strong>入座與發牌</strong>基礎模式在 5 人起加入守衛、7 人起有兩位狼人。滿 ${MODES.advanced.minimum} 人時，房主可以選進階模式，配置女巫和獵人。進階 10 人局有三位狼人。請到「你的身分」查看自己的牌。</li>
+      <li><strong>入座與發牌 · ${PHASE_SECONDS.deal} 秒</strong>開局後，翻開身分牌查看自己的角色，再按「我準備好了」。全員準備好或倒數結束時進入第一夜，還沒翻牌也可以到「你的身分」查看。基礎模式在 5 人起加入守衛、7 人起有兩位狼人。滿 ${MODES.advanced.minimum} 人時，房主可以選進階模式，配置女巫和獵人。進階 10 人局有三位狼人。</li>
       <li><strong>夜晚 · ${PHASE_SECONDS.night} 秒</strong>狼人投票選擇要襲擊的玩家，若平票則無人被襲擊。預言家可查驗陣營。守衛可保護自己或其他人，同一人須隔夜才能再守。</li>
       <li><strong>女巫用藥 · ${PHASE_SECONDS.witch} 秒</strong>每局有一瓶解藥和一瓶毒藥，每晚可用一瓶。解藥能救狼隊當晚的襲擊目標，包含自己。毒藥能讓一位其他存活玩家出局。</li>
       <li><strong>白天 · ${PHASE_SECONDS.discussion} 秒討論 / ${PHASE_SECONDS.vote} 秒投票</strong>存活玩家在廣場討論，再各投一票或棄票。最高票的玩家出局，最高票平手時無人出局。房主可提早開始投票。</li>
@@ -596,7 +644,8 @@ function askLeave() {
     ${command('cancel-leave', '繼續遊戲')}${command('leave', '離開房間', 'leave', 'danger')}</div>`);
 }
 
-function showDialog(title, content) {
+function showDialog(title, content, variant) {
+  $('dialog').classList.toggle('role-dialog', variant === 'role-dialog');
   $('dialog-title').textContent = title;
   $('dialog-content').innerHTML = content;
   if (!$('dialog').open) $('dialog').showModal();
@@ -622,10 +671,17 @@ function inviteUrl(code) {
 }
 
 function roleCards() {
-  return Object.values(ROLES).map((role) => `<article class="role-card ${role.color}"><div class="role-card-top">
-    <span class="glyph ${role.color}">${icon(role.icon)}</span><span class="badge">${role.faction}</span></div>
-    <div class="role-card-title"><h3>${role.name}</h3>${role.mode ? `<span class="badge">${MODES[role.mode].name}</span>` : ''}</div>
-    <p>${role.description}</p></article>`).join('');
+  return Object.values(ROLES).map((role) => `<article class="role-card ${role.color}" aria-label="${role.name}">
+    ${cardArt(role, true)}<div class="role-card-info"><div class="role-card-badges"><span class="badge">${role.faction}</span>
+    ${role.mode ? `<span class="badge">${MODES[role.mode].name}</span>` : ''}</div><p>${role.description}</p></div></article>`).join('');
+}
+
+function cardArt(role, lazy = false) {
+  return `<img class="card-art" src="${role.card}" alt="${role.name}身分牌" width="1024" height="1536" decoding="async"${lazy ? ' loading="lazy"' : ''} draggable="false">`;
+}
+
+function cardBack(extra = '') {
+  return `<span class="card-back ${extra}" aria-hidden="true"><span class="card-emblem">${icon('moon')}</span></span>`;
 }
 
 function playerById(id) {

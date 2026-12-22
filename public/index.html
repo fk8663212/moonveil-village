@@ -92,7 +92,16 @@
     <div id="room" class="room" hidden>
       <div id="room-heading"></div>
       <div class="connection-banner" id="connection-banner" role="status" hidden><span class="spinner" aria-hidden="true"></span>正在連線，請稍候。</div>
-      <div class="room-grid">
+      <section id="deal-panel" class="deal-panel panel" aria-labelledby="deal-title" hidden>
+        <div id="deal-card" class="deal-card-slot"></div>
+        <div class="deal-content">
+          <span class="timer" role="timer" aria-label="發牌剩餘時間"><span data-icon="clock"></span><span id="deal-countdown">--:--</span></span>
+          <div id="deal-details" aria-live="polite"></div>
+          <div id="deal-controls"></div>
+          <p id="deal-progress" class="deal-progress" role="status"></p>
+        </div>
+      </section>
+      <div id="room-grid" class="room-grid">
         <div class="room-main">
           <section id="phase-card" class="phase-card panel" aria-label="目前階段"></section>
           <section id="seats-card" class="seats-card panel" aria-label="玩家座位"></section>

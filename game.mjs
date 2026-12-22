@@ -3,6 +3,7 @@ import { MAX_PLAYERS, MESSAGE_LIMIT, MODES, NAME_LIMIT, PHASE_SECONDS, roleCount
 
 const CHANNELS = {
   lobby: 'village',
+  deal: null,
   night: 'wolf',
   witch: null,
   discussion: 'village',
@@ -32,6 +33,7 @@ export function createGame(code) {
     round: 0,
     winner: null,
     note: '',
+    deal: null,
     moves: new Map(),
     witchTurn: null,
     hunterTurn: null,
@@ -62,6 +64,7 @@ export function addPlayer(game, input) {
     left: false,
     alive: true,
     role: null,
+    roleRevealed: false,
     visions: [],
     lastProtected: null,
     potions: null,
@@ -90,6 +93,7 @@ export function removePlayer(game, player) {
     game.players = game.players.filter(({ id }) => id !== player.id);
   } else if (game.phase !== 'finished' && player.alive) {
     player.alive = false;
+    if (game.phase === 'deal') game.deal.ready.delete(player.id);
     for (const [actor, target] of game.moves) {
       if (actor === player.id || target === player.id) game.moves.delete(actor);
     }
@@ -137,12 +141,26 @@ export function startGame(game, player, phaseId) {
   }
   present.forEach((member, index) => {
     member.role = deck[index];
+    member.roleRevealed = false;
     member.potions = member.role === 'witch' ? { save: true, poison: true } : null;
   });
   game.round = 1;
   game.note = '';
-  enterPhase(game, 'night');
-  log(game, '身分已分配。第 1 夜開始。', 'night');
+  enterPhase(game, 'deal');
+  game.deal = { id: game.phaseId, ready: new Set() };
+  log(game, '身分牌已發放。請翻開自己的牌。', 'deal');
+}
+
+export function revealRole(game, player, dealId) {
+  if (!player.role || player.left || dealId !== game.deal?.id) throw new GameError('這張身分牌已經失效。');
+  player.roleRevealed = true;
+}
+
+export function readyForNight(game, player, phaseId) {
+  requirePhase(game, 'deal', phaseId);
+  if (!living(player) || !player.roleRevealed) throw new GameError('請先翻開你的身分牌。');
+  game.deal.ready.add(player.id);
+  advanceIfReady(game);
 }
 
 export function rematch(game, player, phaseId) {
@@ -152,6 +170,7 @@ export function rematch(game, player, phaseId) {
   for (const member of game.players) {
     member.alive = true;
     member.role = null;
+    member.roleRevealed = false;
     member.visions = [];
     member.lastProtected = null;
     member.potions = null;
@@ -161,6 +180,7 @@ export function rematch(game, player, phaseId) {
   game.round = 0;
   game.winner = null;
   game.note = '';
+  game.deal = null;
   enterPhase(game, 'lobby');
   log(game, '新一局準備中。', 'join');
 }
@@ -175,6 +195,7 @@ export function submitMove(game, player, phaseId, targetId) {
   if (phaseId !== game.phaseId) throw new GameError('階段已切換，請重新確認行動。');
   const kind = actionKind(game, player);
   if (!kind || kind === 'witch') throw new GameError('目前無法執行這個行動。');
+  if (!player.roleRevealed) throw new GameError('請先翻開你的身分牌。');
   if (targetId !== null && !eligibleTargets(game, player, kind).some(({ id }) => id === targetId)) {
     throw new GameError('請選擇一位可指定的玩家。', 400);
   }
@@ -184,7 +205,7 @@ export function submitMove(game, player, phaseId, targetId) {
 
 export function submitPotion(game, player, phaseId, potion, targetId) {
   requirePhase(game, 'witch', phaseId);
-  if (actionKind(game, player) !== 'witch') throw new GameError('目前無法用藥。');
+  if (actionKind(game, player) !== 'witch' || !player.roleRevealed) throw new GameError('目前無法用藥。');
 
   const turn = game.witchTurn;
   if (potion === 'save') {
@@ -220,7 +241,10 @@ export function postMessage(game, player, channel, input) {
 }
 
 export function advancePhase(game) {
-  if (game.phase === 'night') {
+  if (game.phase === 'deal') {
+    enterPhase(game, 'night');
+    log(game, '第 1 夜開始。', 'night');
+  } else if (game.phase === 'night') {
     resolveNight(game);
   } else if (game.phase === 'witch') {
     resolveWitch(game);
@@ -235,20 +259,23 @@ export function advancePhase(game) {
 }
 
 export function viewFor(game, player) {
-  const team = player.role === 'wolf' ? game.players.filter((member) => member.role === 'wolf') : [];
+  const role = player.roleRevealed ? player.role : null;
+  const team = role === 'wolf' && game.phase !== 'deal' ? game.players.filter((member) => member.role === 'wolf') : [];
   return {
     code: game.code,
     hostId: game.hostId,
     mode: game.mode,
     phase: game.phase,
     phaseId: game.phaseId,
+    dealId: game.deal?.id ?? null,
+    readyCount: game.phase === 'deal' ? game.deal.ready.size : null,
     deadline: game.deadline,
     sentAt: Date.now(),
     round: game.round,
     winner: game.winner,
     note: game.note,
     history: game.history,
-    messages: game.messages.filter(({ channel }) => channel === 'village' || player.role === 'wolf'),
+    messages: game.messages.filter(({ channel }) => channel === 'village' || role === 'wolf'),
     voteCount: game.phase === 'vote' ? game.moves.size : null,
     players: game.players.map(({ id, seat, name, connected, alive, left, role }) => ({
       id, seat, name, connected, alive, left,
@@ -256,16 +283,17 @@ export function viewFor(game, player) {
     })),
     you: {
       id: player.id,
-      role: player.role,
-      visions: player.visions,
-      lastProtected: player.lastProtected,
+      role,
+      ready: game.phase === 'deal' && game.deal.ready.has(player.id),
+      visions: role ? player.visions : [],
+      lastProtected: role ? player.lastProtected : null,
       team: team.map(({ id }) => id),
       teamMoves: game.phase === 'night'
         ? team.filter(({ id }) => game.moves.has(id)).map(({ id }) => ({ id, targetId: game.moves.get(id) }))
         : [],
       channel: writableChannel(game, player),
-      ...(player.role === 'witch' ? { potions: player.potions } : {}),
-      action: actionFor(game, player),
+      ...(role === 'witch' ? { potions: player.potions } : {}),
+      action: role ? actionFor(game, player) : null,
     },
   };
 }
@@ -342,12 +370,17 @@ function eligibleTargets(game, player, kind) {
 function writableChannel(game, player) {
   if (player.left) return null;
   if (game.phase === 'lobby' || game.phase === 'finished') return 'village';
-  if (!living(player) || (game.phase === 'night' && player.role !== 'wolf')) return null;
+  if (!living(player) || (game.phase === 'night' && (player.role !== 'wolf' || !player.roleRevealed))) return null;
   return CHANNELS[game.phase];
 }
 
 function advanceIfReady(game) {
   if (game.phase === 'witch') return;
+  if (game.phase === 'deal') {
+    const players = game.players.filter(living);
+    if (players.every(({ id }) => game.deal.ready.has(id))) advancePhase(game);
+    return;
+  }
   const actors = game.players.filter((player) => actionKind(game, player));
   if (actors.length && actors.every(({ id }) => game.moves.has(id))) advancePhase(game);
 }

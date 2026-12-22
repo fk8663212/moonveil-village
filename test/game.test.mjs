@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addPlayer, advancePhase, beginVote, createGame, removePlayer, setMode, startGame, submitMove, submitPotion, viewFor,
+  addPlayer, advancePhase, beginVote, createGame, readyForNight, rematch, removePlayer,
+  revealRole, setMode, startGame, submitMove, submitPotion, viewFor,
 } from '../game.mjs';
 
 function makeRoom(count) {
@@ -15,6 +16,7 @@ function advancedRoom(count = 8) {
   const { game, players, host } = makeRoom(count);
   setMode(game, host, game.phaseId, 'advanced');
   startGame(game, host, game.phaseId);
+  finishDeal(game);
   return {
     game,
     players,
@@ -25,12 +27,81 @@ function advancedRoom(count = 8) {
   };
 }
 
+function finishDeal(game) {
+  const phaseId = game.phaseId;
+  for (const player of game.players) {
+    revealRole(game, player, game.deal.id);
+    readyForNight(game, player, phaseId);
+  }
+  assert.equal(game.phase, 'night');
+}
+
 function endWolfActions(game, wolves, seer, targetId = null) {
   const phaseId = game.phaseId;
   for (const wolf of wolves.filter(({ alive }) => alive)) submitMove(game, wolf, phaseId, targetId);
   if (seer.alive) submitMove(game, seer, phaseId, null);
   assert.equal(game.phase, 'witch');
 }
+
+test('發牌時每位玩家只在親自翻牌後取得身分，全員準備即進入第一夜', () => {
+  const { game, players, host } = makeRoom(4);
+  startGame(game, host, game.phaseId);
+  const phaseId = game.phaseId;
+  assert.equal(game.phase, 'deal');
+  for (const player of players) {
+    const view = viewFor(game, player);
+    assert.equal(view.you.role, null);
+    assert.equal(view.you.action, null);
+    assert.equal(view.you.ready, false);
+    assert.ok(view.players.every((seat) => !Object.hasOwn(seat, 'role')));
+  }
+  assert.throws(() => readyForNight(game, host, phaseId), /先翻開/);
+
+  revealRole(game, host, game.deal.id);
+  assert.equal(viewFor(game, host).you.role, host.role);
+  assert.equal(viewFor(game, players[1]).you.role, null);
+  assert.equal(viewFor(game, players[1]).readyCount, 0);
+  readyForNight(game, host, phaseId);
+  readyForNight(game, host, phaseId);
+  assert.equal(viewFor(game, players[1]).readyCount, 1);
+
+  finishDeal(game);
+  assert.equal(game.round, 1);
+  assert.ok(viewFor(game, host).deadline > Date.now());
+});
+
+test('發牌倒數後仍可翻牌，未翻牌的狼人無法行動或進入狼隊頻道', () => {
+  const { game, players, host } = makeRoom(4);
+  startGame(game, host, game.phaseId);
+  const dealId = game.deal.id;
+  const wolf = players.find(({ role }) => role === 'wolf');
+  advancePhase(game);
+  assert.equal(game.phase, 'night');
+  assert.equal(viewFor(game, wolf).you.role, null);
+  assert.equal(viewFor(game, wolf).you.channel, null);
+  assert.deepEqual(viewFor(game, wolf).you.team, []);
+  assert.throws(() => submitMove(game, wolf, game.phaseId, null), /先翻開/);
+
+  revealRole(game, wolf, dealId);
+  assert.equal(viewFor(game, wolf).you.role, 'wolf');
+  assert.equal(viewFor(game, wolf).you.action.kind, 'wolf');
+  assert.equal(viewFor(game, wolf).you.channel, 'wolf');
+});
+
+test('重開一局後重新發牌，上一局的翻牌請求會失效', () => {
+  const { game, players, host } = makeRoom(5);
+  startGame(game, host, game.phaseId);
+  const oldDeal = game.deal.id;
+  finishDeal(game);
+  removePlayer(game, players.find(({ role }) => role === 'wolf'));
+  assert.equal(game.phase, 'finished');
+  const nextHost = players.find(({ id }) => id === game.hostId);
+  rematch(game, nextHost, game.phaseId);
+  startGame(game, nextHost, game.phaseId);
+  assert.notEqual(game.deal.id, oldDeal);
+  assert.throws(() => revealRole(game, nextHost, oldDeal), /失效/);
+  assert.equal(viewFor(game, nextHost).you.role, null);
+});
 
 test('只有房主能在滿八人在線時選擇並開始進階模式', () => {
   const { game, players, host } = makeRoom(8);
@@ -54,6 +125,7 @@ test('只有房主能在滿八人在線時選擇並開始進階模式', () => {
 test('基礎模式的八人局沿用原本的角色和守護流程', () => {
   const { game, players, host } = makeRoom(8);
   startGame(game, host, game.phaseId);
+  finishDeal(game);
   const roles = players.map(({ role }) => role).sort();
   assert.deepEqual(roles, ['guard', 'seer', 'villager', 'villager', 'villager', 'villager', 'wolf', 'wolf']);
   const guard = players.find(({ role }) => role === 'guard');

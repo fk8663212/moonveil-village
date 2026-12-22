@@ -9,12 +9,13 @@ export const MODES = Object.freeze({
   advanced: { name: '進階模式', minimum: 8 },
 });
 
-export const PHASE_SECONDS = Object.freeze({ night: 45, witch: 25, discussion: 90, vote: 40, hunter: 25 });
+export const PHASE_SECONDS = Object.freeze({ deal: 30, night: 45, witch: 25, discussion: 90, vote: 40, hunter: 25 });
 
 export const ROLES = Object.freeze({
   wolf: {
     name: '狼人',
     faction: '狼人陣營',
+    card: '/assets/cards/wolf.webp',
     icon: 'wolf',
     color: 'rose',
     description: '每晚和狼隊選擇一位玩家襲擊。',
@@ -22,6 +23,7 @@ export const ROLES = Object.freeze({
   seer: {
     name: '預言家',
     faction: '村民陣營',
+    card: '/assets/cards/seer.webp',
     icon: 'eye',
     color: 'violet',
     description: '每晚查驗一位玩家的陣營。',
@@ -29,6 +31,7 @@ export const ROLES = Object.freeze({
   guard: {
     name: '守衛',
     faction: '村民陣營',
+    card: '/assets/cards/guard.webp',
     icon: 'shield',
     color: 'teal',
     description: '每晚保護一位玩家，抵擋狼隊的襲擊。',
@@ -37,6 +40,7 @@ export const ROLES = Object.freeze({
   villager: {
     name: '村民',
     faction: '村民陣營',
+    card: '/assets/cards/villager.webp',
     icon: 'flame',
     color: 'gold',
     description: '在白天討論與投票，找出藏在村裡的狼人。',
@@ -44,6 +48,7 @@ export const ROLES = Object.freeze({
   witch: {
     name: '女巫',
     faction: '村民陣營',
+    card: '/assets/cards/witch.webp',
     icon: 'flask',
     color: 'jade',
     description: '用解藥救回遭襲擊的玩家，或用毒藥使另一位玩家出局。',
@@ -52,6 +57,7 @@ export const ROLES = Object.freeze({
   hunter: {
     name: '獵人',
     faction: '村民陣營',
+    card: '/assets/cards/hunter.webp',
     icon: 'bow',
     color: 'amber',
     description: '出局時可以指定一位存活玩家一起出局。',

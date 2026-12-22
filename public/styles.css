@@ -199,20 +199,20 @@ input::placeholder { color: #9799ae; opacity: 1; }
 .section-heading h2 { display: flex; align-items: center; gap: 11px; font: 700 26px/1.2 var(--serif); letter-spacing: .065em; }
 .section-heading h2::before { content: ''; width: 7px; height: 7px; transform: rotate(45deg); border: 1px solid #c2aaff; background: #7863ad50; }
 .section-heading p { color: var(--muted); font-size: 13px; }
-.role-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.role-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
 .role-card {
   min-width: 0;
-  padding: 17px;
+  padding: 7px;
   border: 1px solid #303146;
   border-radius: 13px;
   background: radial-gradient(ellipse at 0 0, color-mix(in srgb, var(--tone-fill) 75%, transparent), transparent 80%), #181a28;
 }
-.role-card-top { display: flex; align-items: center; justify-content: space-between; gap: 7px; margin-bottom: 12px; }
-.role-card .glyph { width: 42px; height: 42px; border-radius: 11px; }
+.card-art { display: block; width: 100%; height: auto; aspect-ratio: 2 / 3; border-radius: 7px; }
+.role-card .card-art { box-shadow: 0 4px 13px #0707108c; }
+.role-card-info { padding: 9px 4px 4px; }
+.role-card-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
 .badge { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 2px 7px; border-radius: 6px; background: color-mix(in srgb, var(--tone, #b8b9d2) 10%, transparent); color: var(--tone, #b8b9d2); font-size: 11px; line-height: 1.5; }
 .badge svg { width: 12px; height: 12px; }
-.role-card-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 4px; }
-.role-card h3 { font-size: 17px; letter-spacing: .04em; }
 .role-card p { color: var(--muted); font-size: 13px; line-height: 1.6; }
 
 .room-heading { display: flex; align-items: end; justify-content: space-between; gap: 18px; margin-bottom: 23px; }
@@ -223,6 +223,70 @@ input::placeholder { color: #9799ae; opacity: 1; }
 .code-button svg { color: var(--purple); }
 .dot { display: inline-block; width: 7px; height: 7px; flex: none; border-radius: 50%; background: #85869c; }
 .dot.online { background: var(--green); box-shadow: 0 0 8px #8fd9bd4a; }
+.deal-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 248px) minmax(0, 425px);
+  align-items: center;
+  justify-content: center;
+  gap: clamp(24px, 6vw, 83px);
+  padding: clamp(25px, 5vw, 55px);
+  border-color: #4e4056;
+  background:
+    radial-gradient(ellipse at 32% 52%, #5b40694a, transparent 61%),
+    linear-gradient(105deg, #1714219c, #171621f0 76%),
+    #191928 url("/assets/moonveil.webp") center 47% / cover;
+}
+.deal-card-slot { width: 100%; justify-self: center; }
+.card-back {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border: 1px solid #a68c64;
+  border-radius: 8px;
+  background:
+    radial-gradient(ellipse at 50% 50%, #38304ce8, transparent 64%),
+    repeating-linear-gradient(45deg, transparent 0 11px, #a88b5c23 11px 12px),
+    repeating-linear-gradient(-45deg, transparent 0 11px, #a88b5c23 11px 12px),
+    #16141f;
+  color: #e5c798;
+  box-shadow: inset 0 0 35px #0b0913ae;
+}
+.card-back::before, .card-back::after { content: ''; position: absolute; border-radius: 5px; pointer-events: none; }
+.card-back::before { inset: 4%; border: 1px solid #c2a474a6; }
+.card-back::after { inset: 7%; border: 1px solid #8c755587; }
+.card-emblem {
+  display: grid;
+  place-items: center;
+  width: 50%;
+  aspect-ratio: 1;
+  border: 1px solid #b59a76;
+  outline: 1px solid #a58b6759;
+  outline-offset: 5px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #4f405a, #221b2b 77%);
+  box-shadow: 0 3px 19px #0806118c;
+}
+.card-emblem svg { width: 56%; height: auto; stroke-width: 1.35; }
+.flip-trigger { display: grid; width: 100%; gap: 12px; padding: 0; border: 0; border-radius: 8px; background: transparent; }
+.flip-trigger .card-back { box-shadow: 0 14px 35px #06050cb0, inset 0 0 35px #0b0913ae; transition: transform .2s, filter .2s; }
+.flip-trigger:not(:disabled):hover .card-back { transform: translateY(-4px) rotate(-1deg); filter: brightness(1.12); }
+.flip-trigger:disabled { opacity: .7; }
+.flip-label { display: flex; justify-content: center; align-items: center; gap: 7px; color: #f1dfc5; font-size: 14px; font-weight: 650; }
+.flip-label svg { width: 17px; height: 17px; }
+.flip-card { perspective: 1000px; }
+.flip-inner { position: relative; aspect-ratio: 2 / 3; transform: rotateY(180deg); transform-style: preserve-3d; }
+.flip-inner.flipping { animation: turn-card .64s cubic-bezier(.25, .58, .25, 1) both; }
+.flip-back, .flip-front { position: absolute; inset: 0; backface-visibility: hidden; border-radius: 8px; }
+.flip-front { transform: rotateY(180deg); background: #171520; box-shadow: 0 14px 35px #06050cb0; }
+@keyframes turn-card { from { transform: rotateY(0); } to { transform: rotateY(180deg); } }
+.deal-content { display: grid; gap: 15px; justify-items: start; }
+.deal-content #deal-controls:empty { display: none; }
+.deal-content h2 { margin-block: 4px 7px; font: 700 clamp(1.75rem, 4vw, 3rem)/1.23 var(--serif); letter-spacing: .045em; }
+.deal-content p { color: #c8c4d8; }
+.deal-content .deal-progress { color: var(--muted); font-size: 13px; }
 .room-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(305px, 340px); gap: 17px; }
 .room-main, .room-side { display: flex; flex-direction: column; gap: 17px; min-width: 0; }
 .phase-card {
@@ -310,6 +374,7 @@ input::placeholder { color: #9799ae; opacity: 1; }
 
 .identity-card > h2 { margin-bottom: 12px; }
 .identity-row { display: flex; align-items: center; gap: 10px; }
+.identity-art { width: 63px; flex: none; }
 .identity-row h3 { font-size: 17px; color: var(--tone, var(--ink)); }
 .identity-row p { color: var(--muted); font-size: 13px; }
 .identity-text { color: #d0d0e1; font-size: 13px; margin-top: 10px; }
@@ -342,7 +407,7 @@ input::placeholder { color: #9799ae; opacity: 1; }
 .dialog::backdrop { background: #070710af; backdrop-filter: blur(4px); }
 .dialog-header { display: flex; justify-content: space-between; gap: 14px; align-items: center; margin-bottom: 13px; }
 .dialog-header h2 { font: 700 27px/1.15 var(--serif); letter-spacing: .05em; }
-.dialog .role-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dialog.role-dialog { width: min(1080px, calc(100% - 28px)); }
 .dialog p { color: #c6c6da; }
 .dialog .rules-list { display: grid; gap: 13px; padding-left: 1.3em; color: #d2d2e3; font-size: 14px; }
 .rules-list strong { display: block; margin-bottom: 3px; color: #eee6ff; }
@@ -361,8 +426,7 @@ input::placeholder { color: #9799ae; opacity: 1; }
   .landing-grid { grid-template-columns: minmax(0, 1fr) minmax(290px, 320px); gap: 16px; }
   .hero-content { padding-inline: 28px; }
   .entry { padding: 21px; }
-  .role-grid { gap: 10px; }
-  .role-card { padding: 13px; }
+  .role-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .room-grid { grid-template-columns: minmax(0, 1fr) minmax(270px, 300px); gap: 12px; }
   .room-main, .room-side { gap: 12px; }
   .seats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -387,6 +451,9 @@ input::placeholder { color: #9799ae; opacity: 1; }
   .role-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .room-heading { align-items: flex-start; flex-direction: column; gap: 10px; margin-bottom: 15px; }
   .room-heading h1 { font-size: 30px; }
+  .deal-panel { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 17px; padding: 20px 16px; }
+  .deal-card-slot { max-width: 168px; }
+  .deal-content { grid-row: 1; justify-items: center; gap: 9px; text-align: center; }
   .phase-card { min-height: 175px; padding: 16px; }
   .phase-heading h2 { font-size: 23px; }
   .phase-heading { gap: 8px; }
@@ -402,9 +469,7 @@ input::placeholder { color: #9799ae; opacity: 1; }
   .nav-link svg { display: none; }
   .hero-content { padding-inline: 16px; }
   .entry { padding: 17px; }
-  .role-card { padding: 10px; }
-  .role-card .glyph { width: 33px; height: 33px; }
-  .role-card .glyph svg { width: 17px; height: 17px; }
+  .role-card { padding: 5px; }
   .seat { padding: 7px; gap: 5px; }
 }
 
