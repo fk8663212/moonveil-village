@@ -538,16 +538,16 @@ function tally(targets) {
   for (const target of targets) {
     if (target) counts.set(target, (counts.get(target) ?? 0) + 1);
   }
-  const ranked = [...counts].sort((a, b) => b[1] - a[1]);
-  if (!ranked.length) return { targetId: null, tied: false, count: 0 };
-  const [[first, count], second] = ranked;
-  return { targetId: second?.[1] === count ? null : first, tied: second?.[1] === count, count };
+  const count = Math.max(0, ...counts.values());
+  const leaders = [...counts.keys()].filter((id) => counts.get(id) === count);
+  return { leaders, count };
 }
 
 function resolveNight(game) {
   const alive = game.players.filter(living);
-  const attacker = alive.filter(({ role }) => role === 'wolf');
-  const { targetId } = tally(attacker.map(({ id }) => game.moves.get(id)));
+  const wolves = alive.filter(({ role }) => role === 'wolf');
+  const { leaders } = tally(wolves.map(({ id }) => game.moves.get(id)));
+  const targetId = leaders.length > 1 ? leaders[randomInt(leaders.length)] : leaders[0] ?? null;
   const guard = alive.find(({ role }) => role === 'guard');
   const protectedId = guard ? game.moves.get(guard.id) ?? null : null;
   if (guard) guard.lastProtected = protectedId;
@@ -582,7 +582,7 @@ function resolveWitch(game) {
 function finishNight(game, targets) {
   const victims = game.players.filter((player) => living(player) && targets.includes(player.id));
   for (const victim of victims) victim.alive = false;
-  game.note = victims.length ? `昨夜，${victims.map(({ name }) => name).join('、')} 出局。` : '昨夜平安，沒有人出局。';
+  game.note = victims.length ? `昨夜，${victims.map(({ name }) => name).join('、')} 出局。` : '昨夜是平安夜，沒有人出局。';
   log(game, `第 ${game.round} 天。${game.note}`, victims.length ? 'out' : 'day');
   finishElimination(game, victims, 'discussion');
 }
@@ -593,8 +593,8 @@ function resolveVote(game) {
     targetId: game.moves.get(id) ?? null,
     submitted: game.moves.has(id),
   }));
-  const { targetId, tied, count } = tally(ballots.map((ballot) => ballot.targetId));
-  const target = game.players.find(({ id }) => id === targetId);
+  const { leaders, count } = tally(ballots.map(({ targetId }) => targetId));
+  const target = leaders.length === 1 ? game.players.find(({ id }) => id === leaders[0]) : null;
   const spared = target?.role === 'fool' && !target.publicRole;
   if (spared) {
     target.publicRole = true;
@@ -603,7 +603,7 @@ function resolveVote(game) {
     target.alive = false;
     game.note = `${target.name} 以 ${count} 票出局。`;
   } else {
-    game.note = tied ? '最高票平手，本輪無人出局。' : '本輪無有效票，無人出局。';
+    game.note = leaders.length > 1 ? '最高票平手，本輪無人出局。' : '本輪無有效票，無人出局。';
   }
   game.voteHistory.push({ round: game.round, ballots, outcome: game.note });
   if (target && !spared) {

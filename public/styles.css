@@ -344,6 +344,7 @@ input::placeholder { color: #9799ae; opacity: 1; }
 }
 .seat.selected { border-color: #c1a4ff; background: #342a4c; box-shadow: inset 0 0 0 1px #c1a4ff33; }
 .seat.speaking { border-color: #a78ad3; background: #312747; }
+.seat.wolf-target:not(.selected) { border-color: #986276; background: #332432; }
 .seat.selectable:hover:not(:disabled) { border-color: #a18acb; background: #302944; }
 .seat.out:not(.speaking) { background: #181a26; border-color: #2c2e41; }
 .seat.out .avatar { opacity: .65; }
@@ -355,6 +356,8 @@ input::placeholder { color: #9799ae; opacity: 1; }
 .seat-info { display: grid; gap: 4px; min-width: 0; }
 .seat-status { display: flex; gap: 4px 6px; align-items: center; flex-wrap: wrap; font-size: 11px; line-height: 1.45; color: var(--muted); }
 .seat-status .dot { width: 5px; height: 5px; }
+.seat-ballot { color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.seat-ballot strong { color: #f5bfd0; }
 .avatar {
   display: inline-grid;
   place-items: center;

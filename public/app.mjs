@@ -10,7 +10,7 @@ const avatarColors = ['violet', 'teal', 'gold', 'rose'];
 const sessionKey = 'moonveil-seat';
 const timeFormat = new Intl.DateTimeFormat('zh-Hant', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const actionText = {
-  wolf: ['選擇一位非狼人的玩家襲擊。', '確認襲擊', '跳過'],
+  wolf: ['點選座位後確認襲擊，也可以選擇不襲擊。', '確認襲擊', '不襲擊'],
   seer: ['選擇一位其他玩家查驗。', '確認查驗', '跳過'],
   guard: ['選擇一位玩家保護。可保護自己，同一人須隔夜才能再守。', '確認保護', '跳過'],
   vote: ['選擇一位其他玩家投票放逐。', '確認投票', '棄票'],
@@ -498,7 +498,10 @@ function phaseMarkup({ host, online, me, disabled, limits }) {
   const spectator = me && !me.alive ? '你已出局，可以觀看對局。' : '';
   const facedown = room.dealId !== null && !room.you.role ? '到「你的身分」翻牌後即可行動。' : '';
   if (room.phase === 'night') {
-    const sub = spectator || facedown || (room.you.action ? actionText[room.you.action.kind][0] : '村莊入睡中，請等待天亮。');
+    const action = room.you.action;
+    const prompt = action?.kind === 'wolf' ? '在座位上查看狼隊票型。最高票平手時，會在並列目標中隨機選一位。'
+      : action ? actionText[action.kind][0] : '村莊入睡中，請等待天亮。';
+    const sub = spectator || facedown || prompt;
     return `${phaseHeading('moon', 'violet', `第 ${room.round} 夜`, sub, timer)}
       ${room.round > 1 && room.note ? `<p class="phase-detail">${html(room.note)}</p>` : ''}`;
   }
@@ -697,21 +700,39 @@ function phaseHeading(symbol, tone, title, subtitle, right = '') {
 function seatsMarkup({ online, alive, disabled, limits }) {
   const { players, phase, you } = room;
   const chosen = targetDraft ?? you.action?.targetId;
+  const showWolfBallots = phase === 'night' && you.role === 'wolf';
+  const wolfBallots = new Map();
+  const wolfVoteCounts = new Map();
+  if (showWolfBallots) {
+    for (const { id, targetId } of you.teamMoves) {
+      wolfBallots.set(id, targetId);
+      if (targetId) wolfVoteCounts.set(targetId, (wolfVoteCounts.get(targetId) ?? 0) + 1);
+    }
+  }
   const current = players.map((player) => {
     const selectable = you.action?.targets.includes(player.id) ?? false;
     const selected = selectable && chosen === player.id;
     const out = player.left || !player.alive;
     const lastWords = room.lastWordsPlayerId === player.id;
     const speaking = lastWords || room.speech?.playerId === player.id;
-    const revealed = player.role ?? (you.team.includes(player.id) ? 'wolf' : null);
+    const teammate = you.team.includes(player.id);
+    const revealed = player.role ?? (teammate ? 'wolf' : null);
     const status = player.left ? '已離場' : !player.alive ? '已出局' : player.connected ? '在線' : '離線';
+    const wolfVotes = wolfVoteCounts.get(player.id);
+    let ballot = '';
+    if (showWolfBallots && teammate && !out) {
+      const target = playerById(wolfBallots.get(player.id));
+      ballot = target ? `投給 <strong><bdi>${html(target.name)}</bdi></strong>` : wolfBallots.has(player.id) ? '不襲擊' : '尚未投票';
+    }
     const details = `<span class="avatar ${avatarColors[player.seat % avatarColors.length]}">${initial(player.name)}</span>
       <span class="seat-info"><span class="seat-name"><b dir="auto">${html(player.name)}</b>${player.id === room.hostId ? `<span title="房主">${icon('crown')}</span>` : ''}</span>
       <span class="seat-status"><i class="dot${player.connected && !out ? ' online' : ''}"></i>${status}${player.id === you.id ? ' · 你' : ''}
       ${revealed ? `<span class="badge ${ROLES[revealed].color}">${ROLES[revealed].name}</span>` : ''}
-      ${speaking ? `<span class="badge violet">${lastWords ? '遺言中' : '發言中'}</span>` : ''}</span></span>
+      ${speaking ? `<span class="badge violet">${lastWords ? '遺言中' : '發言中'}</span>` : ''}
+      ${wolfVotes ? `<span class="badge rose">${wolfVotes} 張狼票</span>` : ''}</span>
+      ${ballot ? `<span class="seat-ballot">${ballot}</span>` : ''}</span>
       ${selected ? `<span class="selection-check">${icon('check')}</span>` : ''}`;
-    const classes = `seat${selectable ? ' selectable' : ''}${selected ? ' selected' : ''}${out ? ' out' : ''}${speaking ? ' speaking' : ''}`;
+    const classes = `seat${selectable ? ' selectable' : ''}${selected ? ' selected' : ''}${out ? ' out' : ''}${speaking ? ' speaking' : ''}${wolfVotes ? ' wolf-target' : ''}`;
     if (selectable) {
       return `<li><button type="button" class="${classes}" data-command="select" data-target="${player.id}" data-focus="seat-${player.id}" aria-pressed="${selected}"${disabled ? ' disabled' : ''}>${details}</button></li>`;
     }
@@ -736,7 +757,8 @@ function actionMarkup(disabled) {
   const [prompt, confirm, skip] = actionText[action.kind];
   const original = playerById(action.targetId);
   const draft = playerById(targetDraft);
-  let hint = action.submitted ? `已提交${original ? ` · ${html(original.name)}` : ''}，結算前可以更改。` : prompt;
+  const submitted = original ? `已提交 · ${html(original.name)}` : action.kind === 'wolf' ? '已選擇不襲擊' : '已提交';
+  let hint = action.submitted ? `${submitted}，結算前可以更改。` : prompt;
   if (draft && draft.id !== action.targetId) hint = `選擇了 ${html(draft.name)}。`;
   return `<div class="seat-actions"><p>${hint}</p><div class="phase-actions">
     ${skip ? command('skip', skip, '', 'quiet', disabled || (action.submitted && action.targetId === null)) : ''}
@@ -775,11 +797,6 @@ function identityMarkup(disabled) {
   const lines = [];
   const teammates = you.team.filter((id) => id !== you.id).map((id) => playerById(id)?.name);
   if (teammates.length) lines.push(`隊友 <strong>${teammates.map(html).join('、')}</strong>`);
-  for (const move of you.teamMoves.filter(({ id }) => id !== you.id)) {
-    const actor = playerById(move.id);
-    const target = playerById(move.targetId);
-    lines.push(`${html(actor?.name)}${target ? ` 選擇了 <strong>${html(target.name)}</strong>` : ' 跳過行動'}`);
-  }
   for (const vision of you.visions) {
     lines.push(`第 ${vision.round} 夜 · ${html(vision.name)} 屬於 <strong>${vision.wolf ? '狼人陣營' : '村民陣營'}</strong>`);
   }
@@ -855,7 +872,7 @@ function showRules() {
     <ol class="rules-list">
       <li><strong>選擇板子</strong>房主可在「角色配置」選預設板子或自訂牌組。固定人數的板子滿員且全員在線時開局。</li>
       <li><strong>發牌 · ${PHASE_SECONDS.deal} 秒</strong>開局後翻開身分牌，再按「我準備好了」。全員準備好或倒數結束時進入第一夜，之後也可以到「你的身分」補翻。</li>
-      <li><strong>夜晚 · ${PHASE_SECONDS.night} 秒</strong>狼人投票選擇要襲擊的玩家，若平票則無人被襲擊。預言家可查驗陣營。守衛可保護自己或其他人，同一人須隔夜才能再守。</li>
+      <li><strong>夜晚 · ${PHASE_SECONDS.night} 秒</strong>狼隊可在座位查看彼此的襲擊票。最高票是襲擊目標，並列時隨機選一位。沒有襲擊票時，狼隊不襲擊。預言家可查驗陣營。守衛可保護自己或其他人，同一人須隔夜才能再守。</li>
       <li><strong>女巫用藥 · ${PHASE_SECONDS.witch} 秒</strong>每局有一瓶解藥和一瓶毒藥，每晚可用一瓶。解藥能救狼隊當晚的襲擊目標，包含自己。毒藥能讓一位其他存活玩家出局。</li>
       <li><strong>白天討論</strong>房主可在大廳調整討論方式和倒數。自由討論開放給所有存活玩家。輪流發言依座位順序進行，發言者可提前交棒，最後一位講完就進入投票。</li>
       <li><strong>白天投票 · ${PHASE_SECONDS.vote} 秒</strong>玩家各投一票或棄票。最高票的玩家出局，最高票平手時無人出局。結算後可在「投票紀錄」查看每位玩家投給誰。</li>

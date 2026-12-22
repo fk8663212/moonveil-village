@@ -345,6 +345,75 @@ test('基礎模式的八人局沿用原本的角色和守護流程', () => {
   assert.equal(guard.alive, true);
 });
 
+test('狼隊可查看彼此的最新襲擊票，最高票平手時從並列對象中選一位', () => {
+  const { game, players, host } = makeRoom(7);
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  const [firstWolf, secondWolf] = players.filter(({ role }) => role === 'wolf');
+  const [firstTarget, secondTarget] = players.filter(({ role }) => role === 'villager');
+  const seer = players.find(({ role }) => role === 'seer');
+  const guard = players.find(({ role }) => role === 'guard');
+  const night = game.phaseId;
+
+  submitMove(game, firstWolf, night, firstTarget.id);
+  assert.deepEqual(viewFor(game, secondWolf).you.teamMoves, [{ id: firstWolf.id, targetId: firstTarget.id }]);
+  assert.deepEqual(viewFor(game, seer).you.teamMoves, []);
+  submitMove(game, firstWolf, night, null);
+  assert.deepEqual(viewFor(game, secondWolf).you.teamMoves, [{ id: firstWolf.id, targetId: null }]);
+  submitMove(game, firstWolf, night, firstTarget.id);
+  submitMove(game, secondWolf, night, secondTarget.id);
+  assert.deepEqual(viewFor(game, firstWolf).you.teamMoves, [
+    { id: firstWolf.id, targetId: firstTarget.id },
+    { id: secondWolf.id, targetId: secondTarget.id },
+  ]);
+
+  submitMove(game, seer, night, null);
+  submitMove(game, guard, night, null);
+  assert.equal(game.phase, 'discussion');
+  const victims = players.filter(({ alive }) => !alive);
+  assert.equal(victims.length, 1);
+  assert.ok([firstTarget, secondTarget].includes(victims[0]));
+  assert.deepEqual(viewFor(game, firstWolf).you.teamMoves, []);
+});
+
+test('狼隊票數有唯一最高時，即使隊友選不同目標也會襲擊最高票者', () => {
+  const { game, host, players } = makeRoom(8);
+  setMode(game, host, game.phaseId, 'custom', { wolf: 3, villager: 5 });
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  const [firstWolf, secondWolf, thirdWolf] = players.filter(({ role }) => role === 'wolf');
+  const [firstTarget, secondTarget] = players.filter(({ role }) => role === 'villager');
+  const night = game.phaseId;
+  submitMove(game, firstWolf, night, firstTarget.id);
+  submitMove(game, secondWolf, night, secondTarget.id);
+  submitMove(game, thirdWolf, night, firstTarget.id);
+  assert.equal(game.phase, 'discussion');
+  assert.equal(firstTarget.alive, false);
+  assert.equal(secondTarget.alive, true);
+});
+
+test('只有狼人的襲擊票有效，全隊不襲擊或未投票時結算為平安夜', () => {
+  for (const skip of [true, false]) {
+    const { game, host, players } = makeRoom(7);
+    startGame(game, host, game.phaseId);
+    finishDeal(game);
+    const target = players.find(({ role }) => role === 'villager');
+    const night = game.phaseId;
+    for (const player of players.filter(({ role }) => role === 'seer' || role === 'guard')) {
+      submitMove(game, player, night, target.id);
+    }
+    if (skip) {
+      for (const wolf of players.filter(({ role }) => role === 'wolf')) submitMove(game, wolf, night, null);
+    } else {
+      assert.equal(game.phase, 'night');
+      advancePhase(game);
+    }
+    assert.equal(game.phase, 'discussion');
+    assert.match(game.note, /平安夜/);
+    assert.ok(players.every(({ alive }) => alive));
+  }
+});
+
 test('依進階模式的八到十人配置發牌', () => {
   for (const [count, wolfCount] of [[8, 2], [9, 2], [10, 3]]) {
     const { players, wolves, witch, hunter, seer } = advancedRoom(count);
