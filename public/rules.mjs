@@ -18,6 +18,20 @@ export const MODES = Object.freeze({
 });
 
 export const PHASE_SECONDS = Object.freeze({ deal: 30, night: 45, witch: 25, discussion: 90, vote: 40, hunter: 25 });
+export const DISCUSSION_MODES = Object.freeze({
+  free: { name: '自由討論', defaultSeconds: PHASE_SECONDS.discussion },
+  turns: { name: '輪流發言', defaultSeconds: 45 },
+});
+export const DISCUSSION_SECONDS = Object.freeze({ minimum: 5, maximum: 180 });
+
+export function discussionError(mode, seconds) {
+  if (typeof mode !== 'string' || !Object.hasOwn(DISCUSSION_MODES, mode)) return '請選擇白天討論方式。';
+  const { minimum, maximum } = DISCUSSION_SECONDS;
+  if (!Number.isInteger(seconds) || seconds < minimum || seconds > maximum) {
+    return `請輸入 ${minimum}–${maximum} 秒的整數。`;
+  }
+  return '';
+}
 
 export const ROLES = Object.freeze({
   wolf: {

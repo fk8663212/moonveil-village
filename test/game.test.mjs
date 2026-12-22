@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addPlayer, advancePhase, beginVote, createGame, readyForNight, rematch, removePlayer,
-  revealRole, setMode, startGame, submitMove, submitPotion, viewFor,
+  addPlayer, advancePhase, beginVote, createGame, finishSpeech, postMessage, readyForNight, rematch, removePlayer,
+  revealRole, setDiscussion, setMode, startGame, submitMove, submitPotion, viewFor,
 } from '../game.mjs';
 
 function makeRoom(count) {
@@ -35,6 +35,77 @@ function finishDeal(game) {
   }
   assert.equal(game.phase, 'night');
 }
+
+test('房主可在大廳設定自由討論時間，存活玩家皆可發言', () => {
+  const { game, host, players } = makeRoom(4);
+  assert.deepEqual(viewFor(game, host).discussion, { mode: 'free', seconds: 90 });
+  assert.throws(() => setDiscussion(game, players[1], game.phaseId, 'turns', 30), /只有房主/);
+  assert.throws(() => setDiscussion(game, host, game.phaseId, 'unknown', 30), /請選擇/);
+  assert.throws(() => setDiscussion(game, host, game.phaseId, 'turns', 181), /5–180/);
+  assert.throws(() => setDiscussion(game, host, game.phaseId, 'turns', '30'), /整數/);
+  setDiscussion(game, host, game.phaseId, 'free', 75);
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  const before = Date.now();
+  advancePhase(game);
+
+  assert.equal(game.phase, 'discussion');
+  assert.equal(viewFor(game, host).speech, null);
+  assert.ok(game.deadline >= before + 75_000 && game.deadline <= Date.now() + 75_000);
+  assert.ok(players.every((player) => viewFor(game, player).you.channel === 'village'));
+  assert.throws(() => setDiscussion(game, host, game.phaseId, 'turns', 30), /目前階段/);
+  beginVote(game, host, game.phaseId);
+  assert.equal(game.phase, 'vote');
+});
+
+test('輪流發言只接受當前玩家的訊息，時間到或提前結束會交棒', () => {
+  const { game, host, players } = makeRoom(4);
+  setDiscussion(game, host, game.phaseId, 'turns', 30);
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  advancePhase(game);
+
+  const firstTurn = game.phaseId;
+  assert.deepEqual(viewFor(game, host).speech, { playerId: host.id, number: 1, total: 4 });
+  assert.equal(viewFor(game, players[1]).you.channel, null);
+  assert.throws(() => postMessage(game, players[1], 'village', '提前發言', firstTurn), /無法在此頻道/);
+  assert.throws(() => finishSpeech(game, players[1], firstTurn), /其他玩家發言/);
+  postMessage(game, host, 'village', '第一位玩家的發言', firstTurn);
+  assert.equal(viewFor(game, players[1]).messages.at(-1).message, '第一位玩家的發言');
+
+  const before = Date.now();
+  finishSpeech(game, host, firstTurn);
+  assert.equal(viewFor(game, host).speech.playerId, players[1].id);
+  assert.ok(game.deadline >= before + 30_000 && game.deadline <= Date.now() + 30_000);
+  assert.throws(() => finishSpeech(game, host, firstTurn), /目前階段/);
+  assert.throws(() => postMessage(game, players[1], 'village', '舊回合的訊息', firstTurn), /發言順序已切換/);
+  assert.equal(viewFor(game, players[1]).you.channel, 'village');
+
+  advancePhase(game);
+  assert.equal(viewFor(game, host).speech.playerId, players[2].id);
+  finishSpeech(game, players[2], game.phaseId);
+  finishSpeech(game, players[3], game.phaseId);
+  assert.equal(game.phase, 'vote');
+  assert.equal(viewFor(game, host).speech, null);
+});
+
+test('發言中離席會交棒，交棒時略過離線座位', () => {
+  const { game, host, players } = makeRoom(8);
+  setDiscussion(game, host, game.phaseId, 'turns', 30);
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  advancePhase(game);
+  host.connected = false;
+  players[1].connected = false;
+  assert.equal(viewFor(game, players[2]).speech.playerId, host.id);
+
+  removePlayer(game, host);
+  assert.deepEqual(viewFor(game, players[2]).speech, { playerId: players[2].id, number: 3, total: 8 });
+  assert.equal(game.hostId, players[2].id);
+  beginVote(game, players[2], game.phaseId);
+  assert.equal(game.phase, 'vote');
+  assert.equal(viewFor(game, players[2]).speech, null);
+});
 
 function endWolfActions(game, wolves, seer, targetId = null) {
   const phaseId = game.phaseId;
@@ -330,6 +401,26 @@ test('騎士選中村民陣營時，騎士出局且仍在討論', () => {
   assert.equal(knight.alive, false);
   assert.equal(game.phase, 'discussion');
   assert.equal(viewFor(game, villager).players.find(({ id }) => id === villager.id).role, undefined);
+});
+
+test('目前發言的騎士出局後由下一個座位接手', () => {
+  const { game, host, players } = makeRoom(8);
+  setMode(game, host, game.phaseId, 'eight-knight');
+  setDiscussion(game, host, game.phaseId, 'turns', 30);
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  advancePhase(game);
+  const knightIndex = players.findIndex(({ role }) => role === 'knight');
+  const knight = players[knightIndex];
+  const villager = players.find(({ role }) => role === 'villager');
+  for (let index = 0; index < knightIndex; index++) advancePhase(game);
+
+  assert.equal(viewFor(game, host).speech.playerId, knight.id);
+  submitMove(game, knight, game.phaseId, villager.id);
+  assert.equal(knight.alive, false);
+  const next = players[knightIndex + 1];
+  if (next) assert.equal(viewFor(game, host).speech.playerId, next.id);
+  else assert.equal(game.phase, 'vote');
 });
 
 test('愚者首次免於放逐，之後不計入投票進度', () => {

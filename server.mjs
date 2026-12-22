@@ -2,8 +2,8 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import {
-  GameError, addPlayer, advancePhase, beginVote, chooseHost, createGame, postMessage,
-  readyForNight, rematch, removePlayer, revealRole, setMode, startGame, submitMove, submitPotion, viewFor,
+  GameError, addPlayer, advancePhase, beginVote, chooseHost, createGame, finishSpeech, postMessage,
+  readyForNight, rematch, removePlayer, revealRole, setDiscussion, setMode, startGame, submitMove, submitPotion, viewFor,
 } from './game.mjs';
 import { ROLES, ROOM_CODE } from './public/rules.mjs';
 
@@ -112,7 +112,7 @@ function handleAction(room, session, body) {
     publish(room);
   }
   const { player } = session;
-  const { type, phaseId, dealId, targetId, channel, message, mode, potion, customRoles } = body;
+  const { type, phaseId, dealId, targetId, channel, message, mode, potion, customRoles, seconds } = body;
   if (type === 'leave') {
     dropSession(room, session);
     removePlayer(game, player);
@@ -125,6 +125,9 @@ function handleAction(room, session, body) {
   switch (type) {
     case 'set-mode':
       setMode(game, player, phaseId, mode, customRoles);
+      break;
+    case 'set-discussion':
+      setDiscussion(game, player, phaseId, mode, seconds);
       break;
     case 'start':
       startGame(game, player, phaseId);
@@ -141,6 +144,9 @@ function handleAction(room, session, body) {
     case 'begin-vote':
       beginVote(game, player, phaseId);
       break;
+    case 'finish-speech':
+      finishSpeech(game, player, phaseId);
+      break;
     case 'move':
       submitMove(game, player, phaseId, targetId);
       break;
@@ -148,7 +154,7 @@ function handleAction(room, session, body) {
       submitPotion(game, player, phaseId, potion, targetId);
       break;
     case 'message':
-      postMessage(game, player, channel, message);
+      postMessage(game, player, channel, message, phaseId);
       break;
     default:
       throw new GameError('無法辨識這個操作。', 400);

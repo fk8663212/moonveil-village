@@ -1,7 +1,7 @@
 import { icon } from './icons.mjs';
 import {
-  MAX_PLAYERS, MIN_PLAYERS, MODES, NAME_LIMIT, PHASE_SECONDS, ROLES, ROOM_CODE,
-  boardLimits, countRoles, customRoleError, roleCounts,
+  DISCUSSION_MODES, DISCUSSION_SECONDS, MAX_PLAYERS, MIN_PLAYERS, MODES, NAME_LIMIT, PHASE_SECONDS, ROLES, ROOM_CODE,
+  boardLimits, countRoles, customRoleError, discussionError, roleCounts,
 } from './rules.mjs';
 import qrcode from './vendor/qrcode.mjs';
 
@@ -103,6 +103,9 @@ document.addEventListener('click', (event) => {
     case 'pick-board':
       showBoardPicker();
       break;
+    case 'pick-discussion':
+      showDiscussionPicker();
+      break;
     case 'reveal-role':
       sendAction('reveal-role', { dealId: room.dealId });
       break;
@@ -139,6 +142,7 @@ document.addEventListener('click', (event) => {
     case 'start':
     case 'deal-ready':
     case 'begin-vote':
+    case 'finish-speech':
     case 'rematch':
       sendAction(command);
       break;
@@ -322,21 +326,24 @@ async function sendAction(type, additional = {}) {
   if (!session || actionPending || (!connected && type !== 'leave')) return;
   const current = session;
   const phaseId = room.phaseId;
+  const formId = { 'set-mode': 'board-form', 'set-discussion': 'discussion-form' }[type];
+  const form = formId ? $(formId) : null;
   actionPending = true;
   renderRoom();
   try {
     await post(`/api/rooms/${current.code}/action`, { type, phaseId, ...additional }, current.token);
     if (session === current) {
       if (type === 'leave') closeRoom();
-      if (type === 'set-mode' && $('board-form') && $('dialog').open) $('dialog').close();
+      if (form?.isConnected && $('dialog').open) $('dialog').close();
       if ((type === 'move' || type === 'potion') && room.phaseId === phaseId) targetDraft = undefined;
     }
   } catch (error) {
     if (session === current) {
+      const feedback = form?.querySelector('[data-settings-error]');
       if (type === 'leave' && [401, 404].includes(error.status)) closeRoom();
-      else if (type === 'set-mode' && $('dialog').open && $('board-request-error')) {
-        $('board-request-error').textContent = error.message;
-        $('board-request-error').hidden = false;
+      else if (feedback?.isConnected && $('dialog').open) {
+        feedback.textContent = error.message;
+        feedback.hidden = false;
       } else toast(error.message, true);
     }
   } finally {
@@ -354,10 +361,11 @@ async function sendChat(event) {
   if (!message) return;
   const current = session;
   const channel = activeChannel;
+  const phaseId = room.phaseId;
   chatPending = true;
   renderChat();
   try {
-    await post(`/api/rooms/${current.code}/action`, { type: 'message', channel, message }, current.token);
+    await post(`/api/rooms/${current.code}/action`, { type: 'message', channel, message, phaseId }, current.token);
     if (session === current && channel === activeChannel && input.value === draft) input.value = '';
     if (session === current && channel !== activeChannel && chatDrafts.get(channel) === draft) chatDrafts.delete(channel);
   } catch (error) {
@@ -389,6 +397,7 @@ function renderRoom() {
     </div>
   </div>`);
   updateBoardPicker();
+  updateDiscussionPicker();
 
   const dealing = room.phase === 'deal';
   $('deal-panel').hidden = !dealing;
@@ -437,9 +446,15 @@ function phaseMarkup({ host, online, me, disabled, limits }) {
     const { minimum, maximum } = limits;
     const ready = online >= minimum && online <= maximum;
     const requirement = minimum === maximum ? `滿 ${minimum} 人開局` : `至少 ${minimum} 人開局`;
+    const discussion = room.discussion;
+    const duration = discussion.mode === 'turns' ? `每人 ${discussion.seconds} 秒` : `${discussion.seconds} 秒`;
     return `${phaseHeading('users', 'violet', ready ? '可以開始了' : '等待玩家入座', '分享房間碼或邀請連結，讓好友在自己的裝置加入。')}
-      <div class="board-summary"><div><span>本局板子</span><strong>${MODES[room.mode].name}</strong></div>
-        ${host ? command('pick-board', '角色配置', 'cards', '', disabled) : ''}</div>
+      <div class="lobby-settings">
+        <div class="lobby-setting"><div><span>本局板子</span><strong>${MODES[room.mode].name}</strong></div>
+          ${host ? command('pick-board', '角色配置', 'cards', '', disabled) : ''}</div>
+        <div class="lobby-setting"><div><span>白天討論</span><strong>${DISCUSSION_MODES[discussion.mode].name}</strong><span>${duration}</span></div>
+          ${host ? command('pick-discussion', '討論設定', 'message', '', disabled) : ''}</div>
+      </div>
       <div class="phase-bottom"><small>${online} / ${maximum} 人在線 · ${requirement}</small>
       ${host ? command('start', '開始遊戲', 'arrow-right', 'primary', disabled || !ready) : '<small>等待房主開始</small>'}</div>`;
   }
@@ -476,10 +491,17 @@ function phaseMarkup({ host, online, me, disabled, limits }) {
   }
   if (room.phase === 'discussion') {
     const prompt = room.you.action?.kind === 'knight' ? actionText.knight[0] : '在村莊廣場分享線索，討論今天要放逐誰。';
-    return `${phaseHeading('sun', 'gold', `第 ${room.round} 天 · 討論`, spectator || prompt, timer)}
+    const turn = room.speech;
+    const speaking = turn?.playerId === room.you.id;
+    const title = turn ? '輪流發言' : '討論';
+    let subtitle = spectator || prompt;
+    if (turn) subtitle = speaking ? '輪到你發言。講完後可以提前交棒。' : `輪到 ${html(playerById(turn.playerId)?.name)} 發言。`;
+    const progress = turn ? `第 ${turn.number} / ${turn.total} 位 · 時間到自動交棒` : '倒數結束後會自動開始投票';
+    return `${phaseHeading('sun', 'gold', `第 ${room.round} 天 · ${title}`, subtitle, timer)}
       <p class="phase-detail">${html(room.note)}</p>
-      <div class="phase-bottom"><small>倒數結束後會自動開始投票</small>
-      ${host ? command('begin-vote', '開始投票', 'vote', 'primary', disabled) : ''}</div>`;
+      <div class="phase-bottom"><small>${progress}</small><div class="phase-actions">
+      ${speaking ? command('finish-speech', '發言完畢', 'check', 'primary', disabled) : ''}
+      ${host ? command('begin-vote', turn ? '提前投票' : '開始投票', 'vote', turn ? '' : 'primary', disabled) : ''}</div></div>`;
   }
   const voting = me?.role === 'fool' ? '你已公開愚者身分，這輪仍可在廣場發言。' : actionText.vote[0];
   return `${phaseHeading('vote', 'gold', `第 ${room.round} 天 · 投票`, spectator || facedown || voting, timer)}
@@ -498,13 +520,13 @@ function showBoardPicker() {
     <span>${icon(role.icon)}${role.name}</span><input type="number" name="${id}" value="${lineup[id] ?? 0}"
       min="0" max="${role.unique ? 1 : MAX_PLAYERS}" inputmode="numeric" required></label>`).join('');
 
-  showDialog('角色配置', `<form id="board-form" class="board-form" novalidate>
+  showDialog('角色配置', `<form id="board-form" class="settings-form" novalidate>
     <label class="field" for="board-choice"><span>板子</span><select id="board-choice">${options}</select></label>
     <div id="board-custom" class="board-fields" hidden>${fields}
       <p>預言家、守衛、女巫、獵人、騎士和愚者各最多 1 張。</p></div>
     <div id="board-preview" class="board-preview" aria-live="polite"></div>
     <p id="board-validation" class="form-error" role="status" hidden></p>
-    <p id="board-request-error" class="form-error" role="alert" hidden></p>
+    <p id="board-request-error" class="form-error" role="alert" data-settings-error hidden></p>
     <div class="dialog-actions"><button class="button primary" id="board-apply" type="submit">${icon('check')}套用板子</button></div>
     </form>`, 'board-dialog');
 
@@ -518,6 +540,58 @@ function showBoardPicker() {
     if (!$('board-apply').disabled) sendAction('set-mode', boardSelection(form));
   });
   updateBoardPicker();
+}
+
+function showDiscussionPicker() {
+  const discussion = room.discussion;
+  const { minimum, maximum } = DISCUSSION_SECONDS;
+  const options = Object.entries(DISCUSSION_MODES).map(([id, entry]) =>
+    `<option value="${id}"${discussion.mode === id ? ' selected' : ''}>${entry.name}</option>`).join('');
+  showDialog('白天討論設定', `<form id="discussion-form" class="settings-form" novalidate>
+    <label class="field" for="discussion-mode"><span>討論方式</span><select id="discussion-mode">${options}</select></label>
+    <label class="field" for="discussion-seconds"><span id="discussion-time-label"></span>
+      <input id="discussion-seconds" type="number" inputmode="numeric" min="${minimum}" max="${maximum}" value="${discussion.seconds}" required></label>
+    <p id="discussion-hint" class="discussion-hint"></p>
+    <p id="discussion-validation" class="form-error" role="status" hidden></p>
+    <p id="discussion-request-error" class="form-error" role="alert" data-settings-error hidden></p>
+    <div class="dialog-actions"><button class="button primary" id="discussion-apply" type="submit">${icon('check')}儲存設定</button></div>
+    </form>`);
+
+  const form = $('discussion-form');
+  const select = $('discussion-mode');
+  const input = $('discussion-seconds');
+  select.addEventListener('change', () => {
+    input.value = select.value === discussion.mode ? discussion.seconds : DISCUSSION_MODES[select.value].defaultSeconds;
+    updateDiscussionPicker();
+  });
+  form.addEventListener('input', () => {
+    $('discussion-request-error').hidden = true;
+    updateDiscussionPicker();
+  });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!$('discussion-apply').disabled) sendAction('set-discussion', { mode: select.value, seconds: input.valueAsNumber });
+  });
+  updateDiscussionPicker();
+}
+
+function updateDiscussionPicker() {
+  if (!$('dialog').open || !$('discussion-form')) return;
+  if (room.phase !== 'lobby' || room.hostId !== room.you.id) {
+    $('dialog').close();
+    return;
+  }
+
+  const mode = $('discussion-mode').value;
+  const turns = mode === 'turns';
+  $('discussion-time-label').textContent = turns ? '每人發言時間（秒）' : '全體討論時間（秒）';
+  $('discussion-hint').textContent = turns
+    ? '依座位順序發言。時間到或按下「發言完畢」就會交棒。'
+    : '所有存活玩家一起討論，倒數結束就會開始投票。';
+  const error = discussionError(mode, $('discussion-seconds').valueAsNumber);
+  if ($('discussion-validation').textContent !== error) $('discussion-validation').textContent = error;
+  $('discussion-validation').hidden = !error;
+  $('discussion-apply').disabled = Boolean(error) || !connected || actionPending;
 }
 
 function boardSelection(form) {
@@ -574,14 +648,16 @@ function seatsMarkup({ online, alive, disabled, limits }) {
     const selectable = you.action?.targets.includes(player.id) ?? false;
     const selected = selectable && chosen === player.id;
     const out = player.left || !player.alive;
+    const speaking = room.speech?.playerId === player.id;
     const revealed = player.role ?? (you.team.includes(player.id) ? 'wolf' : null);
     const status = player.left ? '已離場' : !player.alive ? '已出局' : player.connected ? '在線' : '離線';
     const details = `<span class="avatar ${avatarColors[player.seat % avatarColors.length]}">${initial(player.name)}</span>
       <span class="seat-info"><span class="seat-name"><b dir="auto">${html(player.name)}</b>${player.id === room.hostId ? `<span title="房主">${icon('crown')}</span>` : ''}</span>
       <span class="seat-status"><i class="dot${player.connected && !out ? ' online' : ''}"></i>${status}${player.id === you.id ? ' · 你' : ''}
-      ${revealed ? `<span class="badge ${ROLES[revealed].color}">${ROLES[revealed].name}</span>` : ''}</span></span>
+      ${revealed ? `<span class="badge ${ROLES[revealed].color}">${ROLES[revealed].name}</span>` : ''}
+      ${speaking ? '<span class="badge violet">發言中</span>' : ''}</span></span>
       ${selected ? `<span class="selection-check">${icon('check')}</span>` : ''}`;
-    const classes = `seat${selectable ? ' selectable' : ''}${selected ? ' selected' : ''}${out ? ' out' : ''}`;
+    const classes = `seat${selectable ? ' selectable' : ''}${selected ? ' selected' : ''}${out ? ' out' : ''}${speaking ? ' speaking' : ''}`;
     if (selectable) {
       return `<li><button type="button" class="${classes}" data-command="select" data-target="${player.id}" data-focus="seat-${player.id}" aria-pressed="${selected}"${disabled ? ' disabled' : ''}>${details}</button></li>`;
     }
@@ -700,7 +776,10 @@ function renderChat() {
   $('chat-send').disabled = !connected || chatPending;
   const hint = $('chat-hint');
   hint.hidden = canWrite;
-  hint.textContent = activeChannel === 'history' ? '重要事件會記在這裡。' : '這個頻道目前只能閱讀。';
+  let message = '這個頻道目前只能閱讀。';
+  if (activeChannel === 'history') message = '重要事件會記在這裡。';
+  else if (activeChannel === 'village' && room.speech && playerById(room.you.id)?.alive) message = '輪到你的座位時即可發言。';
+  hint.textContent = message;
 }
 
 function updateCountdown() {
@@ -718,7 +797,8 @@ function showRules() {
       <li><strong>發牌 · ${PHASE_SECONDS.deal} 秒</strong>開局後翻開身分牌，再按「我準備好了」。全員準備好或倒數結束時進入第一夜，之後也可以到「你的身分」補翻。</li>
       <li><strong>夜晚 · ${PHASE_SECONDS.night} 秒</strong>狼人投票選擇要襲擊的玩家，若平票則無人被襲擊。預言家可查驗陣營。守衛可保護自己或其他人，同一人須隔夜才能再守。</li>
       <li><strong>女巫用藥 · ${PHASE_SECONDS.witch} 秒</strong>每局有一瓶解藥和一瓶毒藥，每晚可用一瓶。解藥能救狼隊當晚的襲擊目標，包含自己。毒藥能讓一位其他存活玩家出局。</li>
-      <li><strong>白天 · ${PHASE_SECONDS.discussion} 秒討論 / ${PHASE_SECONDS.vote} 秒投票</strong>存活玩家在廣場討論，再各投一票或棄票。最高票的玩家出局，最高票平手時無人出局。房主可提早開始投票。</li>
+      <li><strong>白天討論</strong>房主可在大廳調整討論方式和倒數。自由討論開放給所有存活玩家。輪流發言依座位順序進行，發言者可提前交棒，最後一位講完就進入投票。</li>
+      <li><strong>白天投票 · ${PHASE_SECONDS.vote} 秒</strong>玩家各投一票或棄票。最高票的玩家出局，最高票平手時無人出局。房主可提早開始投票。</li>
       <li><strong>騎士決鬥</strong>每局一次。討論時選中狼人，狼人出局並提早入夜。選中村民陣營，騎士出局，白天繼續。</li>
       <li><strong>愚者翻牌</strong>第一次因投票要被放逐時公開身分並留在場上，之後只保留發言權。</li>
       <li><strong>獵人反擊 · ${PHASE_SECONDS.hunter} 秒</strong>在對局中出局的獵人可帶走一位存活玩家，或放棄反擊。反擊結算後才判定勝負。</li>

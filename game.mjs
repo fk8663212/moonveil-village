@@ -1,5 +1,8 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { MESSAGE_LIMIT, MODES, NAME_LIMIT, PHASE_SECONDS, boardLimits, customRoleError, roleCounts } from './public/rules.mjs';
+import {
+  DISCUSSION_MODES, MESSAGE_LIMIT, MODES, NAME_LIMIT, PHASE_SECONDS,
+  boardLimits, customRoleError, discussionError, roleCounts,
+} from './public/rules.mjs';
 
 const CHANNELS = {
   lobby: 'village',
@@ -28,6 +31,8 @@ export function createGame(code) {
     hostId: null,
     mode: 'basic',
     customRoles: null,
+    discussion: { mode: 'free', seconds: DISCUSSION_MODES.free.defaultSeconds },
+    speech: null,
     phase: 'lobby',
     phaseId: 0,
     deadline: null,
@@ -135,6 +140,17 @@ export function setMode(game, player, phaseId, mode, customRoles) {
   log(game, mode === 'custom' ? '房主套用了自訂角色配置。' : `房主切換為${name}。`, 'join');
 }
 
+export function setDiscussion(game, player, phaseId, mode, seconds) {
+  requireHost(game, player);
+  requirePhase(game, 'lobby', phaseId);
+  const error = discussionError(mode, seconds);
+  if (error) throw new GameError(error, 400);
+  if (game.discussion.mode === mode && game.discussion.seconds === seconds) return;
+  game.discussion = { mode, seconds };
+  const duration = mode === 'turns' ? `每人 ${seconds} 秒` : `${seconds} 秒`;
+  log(game, `房主設定白天為${DISCUSSION_MODES[mode].name}，${duration}。`, 'join');
+}
+
 export function startGame(game, player, phaseId) {
   requireHost(game, player);
   requirePhase(game, 'lobby', phaseId);
@@ -204,7 +220,13 @@ export function rematch(game, player, phaseId) {
 export function beginVote(game, player, phaseId) {
   requireHost(game, player);
   requirePhase(game, 'discussion', phaseId);
-  advancePhase(game);
+  openVoting(game);
+}
+
+export function finishSpeech(game, player, phaseId) {
+  requirePhase(game, 'discussion', phaseId);
+  if (currentSpeakerId(game) !== player.id || !living(player)) throw new GameError('目前輪到其他玩家發言。');
+  nextSpeaker(game);
 }
 
 export function submitMove(game, player, phaseId, targetId) {
@@ -245,9 +267,10 @@ export function submitPotion(game, player, phaseId, potion, targetId) {
   }
 }
 
-export function postMessage(game, player, channel, input) {
+export function postMessage(game, player, channel, input, phaseId) {
   const allowed = writableChannel(game, player);
   if (!allowed || allowed !== channel) throw new GameError('這個階段無法在此頻道發言。');
+  if (game.speech && phaseId !== game.phaseId) throw new GameError('發言順序已切換，請確認目前的發言者。');
   const message = typeof input === 'string' ? input.trim() : '';
   if (!message || [...message].length > MESSAGE_LIMIT || /[\p{Cc}\u2028\u2029]/u.test(message)) {
     throw new GameError(`請輸入 1–${MESSAGE_LIMIT} 字的訊息。`, 400);
@@ -270,8 +293,8 @@ export function advancePhase(game) {
   } else if (game.phase === 'witch') {
     resolveWitch(game);
   } else if (game.phase === 'discussion') {
-    enterPhase(game, 'vote');
-    log(game, `第 ${game.round} 天開始投票。`, 'vote');
+    if (game.speech) nextSpeaker(game);
+    else openVoting(game);
   } else if (game.phase === 'vote') {
     resolveVote(game);
   } else if (game.phase === 'hunter') {
@@ -287,6 +310,12 @@ export function viewFor(game, player) {
     hostId: game.hostId,
     mode: game.mode,
     customRoles: game.customRoles,
+    discussion: game.discussion,
+    speech: game.speech ? {
+      playerId: currentSpeakerId(game),
+      number: game.speech.index + 1,
+      total: game.speech.order.length,
+    } : null,
     phase: game.phase,
     phaseId: game.phaseId,
     dealId: game.deal?.id ?? null,
@@ -329,13 +358,13 @@ function requirePhase(game, phase, phaseId) {
   if (game.phase !== phase || game.phaseId !== phaseId) throw new GameError('這個操作已不適用於目前階段。');
 }
 
-function enterPhase(game, phase) {
+function enterPhase(game, phase, duration = PHASE_SECONDS[phase]) {
   game.phase = phase;
   game.phaseId++;
   game.moves.clear();
+  if (phase !== 'discussion') game.speech = null;
   if (phase !== 'witch') game.witchTurn = null;
   if (phase !== 'hunter') game.hunterTurn = null;
-  const duration = PHASE_SECONDS[phase];
   game.deadline = duration ? Date.now() + duration * 1000 : null;
 }
 
@@ -395,6 +424,7 @@ function writableChannel(game, player) {
   if (player.left) return null;
   if (game.phase === 'lobby' || game.phase === 'finished') return 'village';
   if (!living(player) || (game.phase === 'night' && (player.role !== 'wolf' || !player.roleRevealed))) return null;
+  if (game.speech && currentSpeakerId(game) !== player.id) return null;
   return CHANNELS[game.phase];
 }
 
@@ -405,8 +435,43 @@ function advanceIfReady(game) {
     if (players.every(({ id }) => game.deal.ready.has(id))) advancePhase(game);
     return;
   }
+  if (game.speech) {
+    const speaker = game.players.find(({ id }) => id === currentSpeakerId(game));
+    if (!speaker || !living(speaker)) nextSpeaker(game);
+    return;
+  }
   const actors = game.players.filter((player) => actionKind(game, player));
   if (actors.length && actors.every(({ id }) => game.moves.has(id))) advancePhase(game);
+}
+
+function currentSpeakerId(game) {
+  return game.speech?.order[game.speech.index] ?? null;
+}
+
+function beginDiscussion(game) {
+  if (game.discussion.mode === 'free') {
+    enterPhase(game, 'discussion', game.discussion.seconds);
+    return;
+  }
+  game.speech = { order: game.players.filter(living).map(({ id }) => id), index: -1 };
+  nextSpeaker(game);
+}
+
+function nextSpeaker(game) {
+  const { order } = game.speech;
+  for (let index = game.speech.index + 1; index < order.length; index++) {
+    const speaker = game.players.find(({ id }) => id === order[index]);
+    if (!speaker?.connected || !living(speaker)) continue;
+    game.speech.index = index;
+    enterPhase(game, 'discussion', game.discussion.seconds);
+    return;
+  }
+  openVoting(game);
+}
+
+function openVoting(game) {
+  enterPhase(game, 'vote');
+  log(game, `第 ${game.round} 天開始投票。`, 'vote');
 }
 
 function tally(targets) {
@@ -495,7 +560,7 @@ function resolveDuel(game, knight, opponent) {
   const result = `騎士 ${knight.name} 選中村民陣營的 ${opponent.name}，騎士出局。`;
   game.note += ` ${result}`;
   log(game, result, 'out');
-  checkWinner(game);
+  if (!checkWinner(game)) advanceIfReady(game);
 }
 
 function finishElimination(game, victims, nextPhase) {
@@ -525,6 +590,10 @@ function resolveHunter(game) {
 
 function continueGame(game, nextPhase) {
   if (checkWinner(game)) return;
+  if (nextPhase === 'discussion') {
+    beginDiscussion(game);
+    return;
+  }
   if (nextPhase === 'night') {
     game.round++;
     log(game, `第 ${game.round} 夜開始。`, 'night');
