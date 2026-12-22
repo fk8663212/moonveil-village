@@ -113,7 +113,7 @@ test('只有房主能在滿八人在線時選擇並開始進階模式', () => {
   players[7].connected = true;
   setMode(game, host, phaseId, 'advanced');
   players[7].connected = false;
-  assert.throws(() => startGame(game, host, phaseId), /至少 8/);
+  assert.throws(() => startGame(game, host, phaseId), /8–10/);
   assert.equal(game.phase, 'lobby');
 
   setMode(game, host, phaseId, 'basic');
@@ -233,4 +233,125 @@ test('中毒出局的獵人可反擊，倒數結束自動回到白天', () => {
   assert.equal(game.round, 1);
   assert.equal(viewFor(game, hunter).you.action, null);
   assert.equal(seer.alive, true);
+});
+
+test('固定板子依所選人數和角色發牌', () => {
+  const cases = [
+    ['six-guard', 6, { wolf: 2, seer: 1, guard: 1, villager: 2 }],
+    ['six-hunter', 6, { wolf: 2, seer: 1, hunter: 1, villager: 2 }],
+    ['eight-knight', 8, { wolf: 3, seer: 1, guard: 1, knight: 1, villager: 2 }],
+    ['nine-classic', 9, { wolf: 3, seer: 1, witch: 1, hunter: 1, villager: 3 }],
+    ['ten-classic', 10, { wolf: 3, seer: 1, witch: 1, hunter: 1, villager: 4 }],
+    ['ten-fool', 10, { wolf: 3, seer: 1, witch: 1, hunter: 1, fool: 1, villager: 3 }],
+    ['twelve-classic', 12, { wolf: 4, seer: 1, witch: 1, hunter: 1, fool: 1, villager: 4 }],
+  ];
+  for (const [mode, size, expected] of cases) {
+    const { game, host } = makeRoom(1);
+    setMode(game, host, game.phaseId, mode);
+    for (let index = 1; index < size; index++) addPlayer(game, `新玩家 ${index}`).connected = true;
+    assert.throws(() => addPlayer(game, '額外座位'), /座位已滿/);
+    game.players.at(-1).connected = false;
+    assert.throws(() => startGame(game, host, game.phaseId), new RegExp(`正好 ${size}`));
+    game.players.at(-1).connected = true;
+    startGame(game, host, game.phaseId);
+    const dealt = {};
+    for (const { role } of game.players) dealt[role] = (dealt[role] ?? 0) + 1;
+    assert.deepEqual(dealt, expected);
+  }
+});
+
+test('自訂板子檢查陣營、角色上限及現有座位', () => {
+  const { game, host, players } = makeRoom(6);
+  const setCustom = (roles) => setMode(game, host, game.phaseId, 'custom', roles);
+  assert.throws(() => setMode(game, players[1], game.phaseId, 'custom', { wolf: 1, villager: 5 }), /只有房主/);
+  assert.throws(() => setCustom({ villager: 6 }), /至少需要 1 張狼人牌/);
+  assert.throws(() => setCustom({ wolf: 3, villager: 3 }), /狼人須少於/);
+  assert.throws(() => setCustom({ wolf: 1, knight: 2, villager: 3 }), /騎士最多配置 1 張/);
+  assert.throws(() => setCustom({ wolf: 1, other: 1, villager: 4 }), /無法辨識的角色/);
+  assert.throws(() => setCustom({ wolf: 1, villager: 3 }), /已有 6 人入座/);
+  assert.equal(viewFor(game, host).mode, 'basic');
+
+  const roles = { wolf: 1, guard: 1, knight: 1, villager: 3 };
+  setCustom(roles);
+  assert.deepEqual(viewFor(game, players[1]).customRoles, roles);
+  startGame(game, host, game.phaseId);
+  assert.equal(players.filter(({ role }) => role === 'knight').length, 1);
+  assert.equal(players.filter(({ role }) => role === 'guard').length, 1);
+});
+
+test('自訂局守衛先抵擋狼襲，再交給女巫用藥', () => {
+  const { game, host, players } = makeRoom(6);
+  setMode(game, host, game.phaseId, 'custom', { wolf: 2, witch: 1, guard: 1, villager: 2 });
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  const guard = players.find(({ role }) => role === 'guard');
+  const witch = players.find(({ role }) => role === 'witch');
+  const wolves = players.filter(({ role }) => role === 'wolf');
+  for (const wolf of wolves) submitMove(game, wolf, game.phaseId, witch.id);
+  submitMove(game, guard, game.phaseId, witch.id);
+  assert.equal(game.phase, 'witch');
+  assert.equal(viewFor(game, witch).you.action.attackedId, null);
+  assert.throws(() => submitPotion(game, witch, game.phaseId, 'save'), /沒有可救/);
+  advancePhase(game);
+  assert.equal(witch.alive, true);
+  assert.equal(witch.potions.save, true);
+});
+
+function startKnightDiscussion() {
+  const { game, host, players } = makeRoom(8);
+  setMode(game, host, game.phaseId, 'eight-knight');
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  advancePhase(game);
+  return { game, host, players, knight: players.find(({ role }) => role === 'knight') };
+}
+
+test('騎士決鬥找出狼人後公開身分並進入下一夜', () => {
+  const { game, players, knight } = startKnightDiscussion();
+  const wolf = players.find(({ role }) => role === 'wolf');
+  assert.equal(viewFor(game, knight).you.action.kind, 'knight');
+  assert.equal(viewFor(game, wolf).you.action, null);
+  assert.throws(() => submitMove(game, knight, game.phaseId, null), /選擇一位/);
+  submitMove(game, knight, game.phaseId, wolf.id);
+  assert.equal(wolf.alive, false);
+  assert.equal(knight.alive, true);
+  assert.equal(game.phase, 'night');
+  assert.equal(game.round, 2);
+  assert.equal(viewFor(game, wolf).players.find(({ id }) => id === knight.id).role, 'knight');
+  advancePhase(game);
+  assert.equal(viewFor(game, knight).you.action, null);
+});
+
+test('騎士選中村民陣營時，騎士出局且仍在討論', () => {
+  const { game, players, knight } = startKnightDiscussion();
+  const villager = players.find(({ role }) => role === 'villager');
+  submitMove(game, knight, game.phaseId, villager.id);
+  assert.equal(villager.alive, true);
+  assert.equal(knight.alive, false);
+  assert.equal(game.phase, 'discussion');
+  assert.equal(viewFor(game, villager).players.find(({ id }) => id === villager.id).role, undefined);
+});
+
+test('愚者首次免於放逐，之後不計入投票進度', () => {
+  const { game, host, players } = makeRoom(5);
+  setMode(game, host, game.phaseId, 'custom', { wolf: 1, fool: 1, villager: 3 });
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  const fool = players.find(({ role }) => role === 'fool');
+  advancePhase(game);
+  advancePhase(game);
+  const vote = game.phaseId;
+  for (const player of players) submitMove(game, player, vote, player === fool ? null : fool.id);
+  assert.equal(fool.alive, true);
+  assert.equal(viewFor(game, host).players.find(({ id }) => id === fool.id).role, 'fool');
+
+  advancePhase(game);
+  advancePhase(game);
+  assert.equal(viewFor(game, fool).you.channel, 'village');
+  assert.equal(viewFor(game, fool).you.action, null);
+  assert.equal(viewFor(game, host).voterCount, 4);
+  const nextVote = game.phaseId;
+  for (const player of players.filter((member) => member !== fool)) submitMove(game, player, nextVote, fool.id);
+  assert.equal(fool.alive, false);
+  assert.equal(game.phase, 'night');
 });

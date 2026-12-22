@@ -1,6 +1,6 @@
 # 霧月村角色卡面
 
-這六張卡面由內建 ImageGen 生成，統一輸出為 1024 × 1536 的直式 WebP。牌名已印在卡面底部。
+這八張卡面由內建 ImageGen 生成，統一輸出為 1024 × 1536 的直式 WebP。牌名已印在卡面底部。
 
 | 角色 | 圖檔 |
 | --- | --- |
@@ -10,6 +10,8 @@
 | 村民 | [villager.webp](villager.webp) |
 | 女巫 | [witch.webp](witch.webp) |
 | 獵人 | [hunter.webp](hunter.webp) |
+| 騎士 | [knight.webp](knight.webp) |
+| 愚者 | [fool.webp](fool.webp) |
 
 ## 生成提示
 
@@ -64,4 +66,20 @@ Exact card name: “女巫”. Render the characters 女 巫 contiguously as “
 ```text
 New central illustration: A rugged adult forest tracker in a worn leather coat and a fur-lined mantle, looking back over one shoulder at a fog-laced pine trail above the same village. A curved wooden hunting bow rests against the shoulder and a few fletchings show, in a relaxed pose. The person and distinctive silhouette stay large and recognizable. Muted russet, ochre and copper from the undergrowth against cool charcoal navy shadows.
 Exact card name: “獵人”. Render the characters 獵 人 (the first is the Traditional 獵, never 猎) contiguously as “獵人” in the centered bottom nameplate, with the original name completely replaced.
+```
+
+#### 騎士
+
+```text
+Use case: precise-object-edit. Input image 1 is the locked layout template for the physical tabletop deck 霧月村. Make one matching portrait 2:3 role face with the exact same flat full-bleed deck layout. Change only the artwork inside the pointed arch, and the Traditional Chinese role name inside the bottom plaque. Preserve the graphite navy fibrous stock, thin antique brass double border, corner fir filigree, arch, tiny crescent medallion at top, plaque rules and ornaments, type style and positions. Use mature finely engraved ink and matte gouache with tactile grain, small highlights and deep moonlit blue-black shadows, like the image. One large clear character in the original dark mountain village, not a photographed mockup. No additional text, gore, logos or marks.
+Artwork in the arch: A young adult woman knight with shoulder-length windswept black hair and brushed, silver-blue late medieval ceremonial plate over cloth, holding a sheathed sword upright at her side. Her other arm supports a folded dark blue pennant. She stands beneath a stone arch over the village path in diffuse winter moonlight. Calm confident face, large waist-up composition with a clear silhouette. Steel blue, antique ivory and restrained glints. No shield, no fighting pose.
+Exact only text: “騎士”. Typeset the Traditional Chinese characters 騎 士 contiguously as “騎士”, in large warm ivory Ming-style serif type, centered in the same bottom plaque. Fully replace “狼人”.
+```
+
+#### 愚者
+
+```text
+Use case: precise-object-edit. Input image 1 is the locked layout template for the physical tabletop deck 霧月村. Make one matching portrait 2:3 role face with the exact same flat full-bleed deck layout. Change only the artwork inside the pointed arch, and the Traditional Chinese role name inside the bottom plaque. Preserve the graphite navy fibrous stock, thin antique brass double border, corner fir filigree, arch, tiny crescent medallion at top, plaque rules and ornaments, type style and positions. Use mature finely engraved ink and matte gouache with tactile grain, small highlights and deep moonlit blue-black shadows, like the image. One large clear character in the original dark mountain village, not a photographed mockup. No additional text, gore, logos or marks.
+Artwork in the arch: A traveling village storyteller with pale brown windblown curls, a gently wry smile and a weathered patchwork indigo-and-dusty-plum hood with two small brass bells. They hold a little wooden puppet on a short handle. An empty moonlit market lane and distant lanterns behind. Waist-up, quietly mischievous, grounded folkloric clothing, cool slate mauve and amber accents. No exaggerated bright clown costume.
+Exact only text: “愚者”. Typeset the Traditional Chinese characters 愚 者 contiguously as “愚者”, in large warm ivory Ming-style serif type, centered in the same bottom plaque. Fully replace “狼人”.
 ```

@@ -1,12 +1,20 @@
 export const MIN_PLAYERS = 4;
-export const MAX_PLAYERS = 10;
+export const MAX_PLAYERS = 12;
 export const NAME_LIMIT = 16;
 export const MESSAGE_LIMIT = 300;
 export const ROOM_CODE = /^[A-HJ-NP-Z2-9]{6}$/;
 
 export const MODES = Object.freeze({
-  basic: { name: '基礎模式', minimum: MIN_PLAYERS },
-  advanced: { name: '進階模式', minimum: 8 },
+  basic: { name: '基礎模式', minimum: MIN_PLAYERS, maximum: 10 },
+  advanced: { name: '進階模式', minimum: 8, maximum: 10 },
+  'six-guard': { name: '六人守衛板', roles: { wolf: 2, seer: 1, guard: 1, villager: 2 } },
+  'six-hunter': { name: '六人獵人板', roles: { wolf: 2, seer: 1, hunter: 1, villager: 2 } },
+  'eight-knight': { name: '八人騎士板', roles: { wolf: 3, seer: 1, guard: 1, knight: 1, villager: 2 } },
+  'nine-classic': { name: '九人預女獵', roles: { wolf: 3, seer: 1, witch: 1, hunter: 1, villager: 3 } },
+  'ten-classic': { name: '十人預女獵', roles: { wolf: 3, seer: 1, witch: 1, hunter: 1, villager: 4 } },
+  'ten-fool': { name: '十人愚者板', roles: { wolf: 3, seer: 1, witch: 1, hunter: 1, fool: 1, villager: 3 } },
+  'twelve-classic': { name: '十二人標準板', roles: { wolf: 4, seer: 1, witch: 1, hunter: 1, fool: 1, villager: 4 } },
+  custom: { name: '自訂板子', minimum: MIN_PLAYERS, maximum: MAX_PLAYERS },
 });
 
 export const PHASE_SECONDS = Object.freeze({ deal: 30, night: 45, witch: 25, discussion: 90, vote: 40, hunter: 25 });
@@ -26,6 +34,7 @@ export const ROLES = Object.freeze({
     card: '/assets/cards/seer.webp',
     icon: 'eye',
     color: 'violet',
+    unique: true,
     description: '每晚查驗一位玩家的陣營。',
   },
   guard: {
@@ -35,7 +44,7 @@ export const ROLES = Object.freeze({
     icon: 'shield',
     color: 'teal',
     description: '每晚保護一位玩家，抵擋狼隊的襲擊。',
-    mode: 'basic',
+    unique: true,
   },
   villager: {
     name: '村民',
@@ -52,7 +61,7 @@ export const ROLES = Object.freeze({
     icon: 'flask',
     color: 'jade',
     description: '用解藥救回遭襲擊的玩家，或用毒藥使另一位玩家出局。',
-    mode: 'advanced',
+    unique: true,
   },
   hunter: {
     name: '獵人',
@@ -61,13 +70,60 @@ export const ROLES = Object.freeze({
     icon: 'bow',
     color: 'amber',
     description: '出局時可以指定一位存活玩家一起出局。',
-    mode: 'advanced',
+    unique: true,
+  },
+  knight: {
+    name: '騎士',
+    faction: '村民陣營',
+    card: '/assets/cards/knight.webp',
+    icon: 'flag',
+    color: 'sky',
+    description: '每局可在白天決鬥一次。選中狼人則狼人出局，選中好人則騎士出局。',
+    unique: true,
+  },
+  fool: {
+    name: '愚者',
+    faction: '村民陣營',
+    card: '/assets/cards/fool.webp',
+    icon: 'sparkle',
+    color: 'silver',
+    description: '第一次被投票放逐時公開身分、留在場上，之後只保留發言權。',
+    unique: true,
   },
 });
 
-export function roleCounts(playerCount, mode = 'basic') {
+export function countRoles(roles) {
+  return Object.values(roles).reduce((total, count) => total + count, 0);
+}
+
+export function boardLimits(mode, customRoles = null) {
+  const { roles, minimum, maximum } = MODES[mode];
+  const lineup = mode === 'custom' ? customRoles : roles;
+  if (!lineup) return { minimum, maximum };
+  const size = countRoles(lineup);
+  return { minimum: size, maximum: size };
+}
+
+export function customRoleError(roles) {
+  if (!roles || typeof roles !== 'object' || Array.isArray(roles)) return '請填寫自訂角色配置。';
+  for (const [id, count] of Object.entries(roles)) {
+    if (!Object.hasOwn(ROLES, id)) return '配置包含無法辨識的角色。';
+    if (!Number.isInteger(count) || count < 0 || count > MAX_PLAYERS) return '角色數量須為有效的非負整數。';
+    if (ROLES[id].unique && count > 1) return `${ROLES[id].name}最多配置 1 張。`;
+  }
+  const total = countRoles(roles);
+  if (total < MIN_PLAYERS || total > MAX_PLAYERS) return `請配置 ${MIN_PLAYERS}–${MAX_PLAYERS} 張身分牌。`;
+  const wolves = roles.wolf ?? 0;
+  if (wolves === 0) return '至少需要 1 張狼人牌。';
+  if (wolves >= total - wolves) return '狼人須少於村民陣營。';
+  return '';
+}
+
+export function roleCounts(playerCount, mode = 'basic', customRoles = null) {
+  const lineup = mode === 'custom' ? customRoles : MODES[mode].roles;
+  if (lineup) return lineup;
   if (mode === 'advanced') {
-    const wolf = playerCount === MAX_PLAYERS ? 3 : 2;
+    const wolf = playerCount === MODES.advanced.maximum ? 3 : 2;
     return { wolf, seer: 1, witch: 1, hunter: 1, villager: playerCount - wolf - 3 };
   }
   const wolf = playerCount >= 7 ? 2 : 1;

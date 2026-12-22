@@ -111,7 +111,7 @@ function handleAction(room, session, body) {
     publish(room);
   }
   const { player } = session;
-  const { type, phaseId, dealId, targetId, channel, message, mode, potion } = body;
+  const { type, phaseId, dealId, targetId, channel, message, mode, potion, customRoles } = body;
   if (type === 'leave') {
     dropSession(room, session);
     removePlayer(game, player);
@@ -123,7 +123,7 @@ function handleAction(room, session, body) {
   if (!player.connected) throw new GameError('正在恢復連線，請稍後重試。');
   switch (type) {
     case 'set-mode':
-      setMode(game, player, phaseId, mode);
+      setMode(game, player, phaseId, mode, customRoles);
       break;
     case 'start':
       startGame(game, player, phaseId);

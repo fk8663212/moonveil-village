@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { MAX_PLAYERS, MESSAGE_LIMIT, MODES, NAME_LIMIT, PHASE_SECONDS, roleCounts } from './public/rules.mjs';
+import { MESSAGE_LIMIT, MODES, NAME_LIMIT, PHASE_SECONDS, boardLimits, customRoleError, roleCounts } from './public/rules.mjs';
 
 const CHANNELS = {
   lobby: 'village',
@@ -27,6 +27,7 @@ export function createGame(code) {
     players: [],
     hostId: null,
     mode: 'basic',
+    customRoles: null,
     phase: 'lobby',
     phaseId: 0,
     deadline: null,
@@ -46,7 +47,8 @@ export function createGame(code) {
 
 export function addPlayer(game, input) {
   if (game.phase !== 'lobby') throw new GameError('這個房間已經開局，請等下一局。');
-  if (game.players.length >= MAX_PLAYERS) throw new GameError('這個房間已經坐滿了。');
+  const { maximum } = boardLimits(game.mode, game.customRoles);
+  if (game.players.length >= maximum) throw new GameError(`這副板子的 ${maximum} 個座位已滿。`);
 
   const name = typeof input === 'string' ? input.trim().normalize('NFC') : '';
   if (!name || [...name].length > NAME_LIMIT || /[\p{Cc}\u2028\u2029]/u.test(name)) {
@@ -65,6 +67,7 @@ export function addPlayer(game, input) {
     alive: true,
     role: null,
     roleRevealed: false,
+    publicRole: false,
     visions: [],
     lastProtected: null,
     potions: null,
@@ -112,28 +115,39 @@ export function removePlayer(game, player) {
   else advanceIfReady(game);
 }
 
-export function setMode(game, player, phaseId, mode) {
+export function setMode(game, player, phaseId, mode, customRoles) {
   requireHost(game, player);
   requirePhase(game, 'lobby', phaseId);
   if (typeof mode !== 'string' || !Object.hasOwn(MODES, mode)) throw new GameError('無法辨識這個遊戲模式。', 400);
-  const { minimum, name } = MODES[mode];
+  if (mode === 'custom') {
+    const error = customRoleError(customRoles);
+    if (error) throw new GameError(error, 400);
+  }
+  const { minimum, maximum } = boardLimits(mode, customRoles);
+  const { name } = MODES[mode];
   if (mode === 'advanced' && onlinePlayers(game).length < minimum) {
     throw new GameError(`至少 ${minimum} 位玩家在線才能選擇${name}。`);
   }
-  if (game.mode === mode) return;
+  if (game.players.length > maximum) throw new GameError(`已有 ${game.players.length} 人入座，請選擇能容納所有玩家的板子。`);
+  if (game.mode === mode && mode !== 'custom') return;
   game.mode = mode;
-  log(game, `房主切換為${name}。`, 'join');
+  game.customRoles = mode === 'custom' ? { ...customRoles } : null;
+  log(game, mode === 'custom' ? '房主套用了自訂角色配置。' : `房主切換為${name}。`, 'join');
 }
 
 export function startGame(game, player, phaseId) {
   requireHost(game, player);
   requirePhase(game, 'lobby', phaseId);
   const present = onlinePlayers(game);
-  const { minimum, name } = MODES[game.mode];
-  if (present.length < minimum) throw new GameError(`${name}需要至少 ${minimum} 位玩家在線才能開始。`);
+  const { minimum, maximum } = boardLimits(game.mode, game.customRoles);
+  const { name } = MODES[game.mode];
+  if (present.length < minimum || present.length > maximum) {
+    const needed = minimum === maximum ? `正好 ${minimum}` : `${minimum}–${maximum}`;
+    throw new GameError(`${name}需要 ${needed} 位玩家在線才能開始。`);
+  }
 
   game.players = present;
-  const deck = Object.entries(roleCounts(present.length, game.mode))
+  const deck = Object.entries(roleCounts(present.length, game.mode, game.customRoles))
     .flatMap(([role, count]) => Array(count).fill(role));
   for (let index = deck.length - 1; index > 0; index--) {
     const other = randomInt(index + 1);
@@ -142,6 +156,7 @@ export function startGame(game, player, phaseId) {
   present.forEach((member, index) => {
     member.role = deck[index];
     member.roleRevealed = false;
+    member.publicRole = false;
     member.potions = member.role === 'witch' ? { save: true, poison: true } : null;
   });
   game.round = 1;
@@ -171,6 +186,7 @@ export function rematch(game, player, phaseId) {
     member.alive = true;
     member.role = null;
     member.roleRevealed = false;
+    member.publicRole = false;
     member.visions = [];
     member.lastProtected = null;
     member.potions = null;
@@ -196,8 +212,13 @@ export function submitMove(game, player, phaseId, targetId) {
   const kind = actionKind(game, player);
   if (!kind || kind === 'witch') throw new GameError('目前無法執行這個行動。');
   if (!player.roleRevealed) throw new GameError('請先翻開你的身分牌。');
-  if (targetId !== null && !eligibleTargets(game, player, kind).some(({ id }) => id === targetId)) {
+  const target = targetId === null ? null : eligibleTargets(game, player, kind).find(({ id }) => id === targetId);
+  if (!target && (targetId !== null || kind === 'knight')) {
     throw new GameError('請選擇一位可指定的玩家。', 400);
+  }
+  if (kind === 'knight') {
+    resolveDuel(game, player, target);
+    return;
   }
   game.moves.set(player.id, targetId);
   advanceIfReady(game);
@@ -265,6 +286,7 @@ export function viewFor(game, player) {
     code: game.code,
     hostId: game.hostId,
     mode: game.mode,
+    customRoles: game.customRoles,
     phase: game.phase,
     phaseId: game.phaseId,
     dealId: game.deal?.id ?? null,
@@ -277,9 +299,10 @@ export function viewFor(game, player) {
     history: game.history,
     messages: game.messages.filter(({ channel }) => channel === 'village' || role === 'wolf'),
     voteCount: game.phase === 'vote' ? game.moves.size : null,
-    players: game.players.map(({ id, seat, name, connected, alive, left, role }) => ({
+    voterCount: game.phase === 'vote' ? game.players.filter((member) => actionKind(game, member) === 'vote').length : null,
+    players: game.players.map(({ id, seat, name, connected, alive, left, role, publicRole }) => ({
       id, seat, name, connected, alive, left,
-      ...(game.phase === 'finished' ? { role } : {}),
+      ...(game.phase === 'finished' || publicRole ? { role } : {}),
     })),
     you: {
       id: player.id,
@@ -332,7 +355,8 @@ function onlinePlayers(game) {
 function actionKind(game, player) {
   if (game.hunterTurn?.playerId === player.id && !player.left) return 'hunter';
   if (!living(player)) return null;
-  if (game.phase === 'vote') return 'vote';
+  if (game.phase === 'discussion' && player.role === 'knight' && !player.publicRole) return 'knight';
+  if (game.phase === 'vote' && (player.role !== 'fool' || !player.publicRole)) return 'vote';
   if (game.phase === 'night' && NIGHT_ROLES.has(player.role)) return player.role;
   if (game.phase === 'witch' && (player.potions?.save || player.potions?.poison)) return 'witch';
   return null;
@@ -410,12 +434,13 @@ function resolveNight(game) {
     seer.visions.push({ round: game.round, name: inspected.name, wolf: inspected.role === 'wolf' });
   }
 
-  if (game.mode === 'advanced') {
-    game.witchTurn = { attackedId: targetId, choice: null };
+  const attackedId = targetId === protectedId ? null : targetId;
+  if (game.players.some(({ role }) => role === 'witch')) {
+    game.witchTurn = { attackedId, choice: null };
     enterPhase(game, 'witch');
     return;
   }
-  finishNight(game, targetId === protectedId ? [] : [targetId]);
+  finishNight(game, [attackedId]);
 }
 
 function resolveWitch(game) {
@@ -441,11 +466,36 @@ function finishNight(game, targets) {
 function resolveVote(game) {
   const { targetId, tied, count } = tally(game.moves.values());
   const target = game.players.find(({ id }) => id === targetId);
+  if (target?.role === 'fool' && !target.publicRole) {
+    target.publicRole = true;
+    game.note = `${target.name} 亮出愚者牌並免於放逐，往後只保留發言權。`;
+    log(game, game.note, 'vote');
+    continueGame(game, 'night');
+    return;
+  }
   if (target) target.alive = false;
   if (target) game.note = `${target.name} 以 ${count} 票出局。`;
   else game.note = tied ? '最高票平手，本輪無人出局。' : '本輪無有效票，無人出局。';
   log(game, game.note, target ? 'out' : 'vote');
   finishElimination(game, target ? [target] : [], 'night');
+}
+
+function resolveDuel(game, knight, opponent) {
+  knight.publicRole = true;
+  if (opponent.role === 'wolf') {
+    opponent.alive = false;
+    opponent.publicRole = true;
+    game.note = `騎士 ${knight.name} 決鬥成功，狼人 ${opponent.name} 出局。`;
+    log(game, game.note, 'out');
+    continueGame(game, 'night');
+    return;
+  }
+
+  knight.alive = false;
+  const result = `騎士 ${knight.name} 選中村民陣營的 ${opponent.name}，騎士出局。`;
+  game.note += ` ${result}`;
+  log(game, result, 'out');
+  checkWinner(game);
 }
 
 function finishElimination(game, victims, nextPhase) {
