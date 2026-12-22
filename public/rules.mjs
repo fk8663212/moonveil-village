@@ -17,7 +17,7 @@ export const MODES = Object.freeze({
   custom: { name: '自訂板子', minimum: MIN_PLAYERS, maximum: MAX_PLAYERS },
 });
 
-export const PHASE_SECONDS = Object.freeze({ deal: 30, night: 45, witch: 25, discussion: 90, vote: 40, hunter: 25 });
+export const PHASE_SECONDS = Object.freeze({ deal: 30, night: 45, witch: 25, discussion: 90, vote: 40, 'last-words': 30, hunter: 25 });
 export const DISCUSSION_MODES = Object.freeze({
   free: { name: '自由討論', defaultSeconds: PHASE_SECONDS.discussion },
   turns: { name: '輪流發言', defaultSeconds: 45 },

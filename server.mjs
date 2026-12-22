@@ -2,8 +2,9 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import {
-  GameError, addPlayer, advancePhase, beginVote, chooseHost, createGame, finishSpeech, postMessage,
-  readyForNight, rematch, removePlayer, revealRole, setDiscussion, setMode, startGame, submitMove, submitPotion, viewFor,
+  GameError, addPlayer, advancePhase, beginVote, chooseHost, createGame, finishLastWords, finishSpeech,
+  postMessage, readyForNight, rematch, removePlayer, revealRole, setDiscussion, setMode, setPaused,
+  startGame, submitMove, submitPotion, viewFor,
 } from './game.mjs';
 import { ROLES, ROOM_CODE } from './public/rules.mjs';
 
@@ -146,6 +147,13 @@ function handleAction(room, session, body) {
       break;
     case 'finish-speech':
       finishSpeech(game, player, phaseId);
+      break;
+    case 'finish-last-words':
+      finishLastWords(game, player, phaseId);
+      break;
+    case 'pause':
+    case 'resume':
+      setPaused(game, player, phaseId, type === 'pause');
       break;
     case 'move':
       submitMove(game, player, phaseId, targetId);
