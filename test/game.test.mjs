@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import {
   addPlayer, advancePhase, beginVote, chooseHost, createGame, finishLastWords, finishSpeech, postMessage,
   readyForNight, rematch, removePlayer, revealRole, setDiscussion, setMode, setPaused,
-  startGame, submitMove, submitPotion, viewFor,
+  setWolfDraft, startGame, submitMove, submitPotion, viewFor,
 } from '../game.mjs';
 
 function makeRoom(count) {
@@ -435,6 +435,48 @@ test('基礎模式的八人局沿用原本的角色和守護流程', () => {
   assert.equal(guard.alive, true);
 });
 
+test('狼隊即時看到暫選和更改，結算只採用已確認的票', () => {
+  const { game, host, players } = makeRoom(7);
+  setMode(game, host, game.phaseId, 'custom', { wolf: 1, 'wolf-beauty': 1, gargoyle: 1, villager: 4 });
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  const wolf = players.find(({ role }) => role === 'wolf');
+  const beauty = players.find(({ role }) => role === 'wolf-beauty');
+  const gargoyle = players.find(({ role }) => role === 'gargoyle');
+  const [first, second] = players.filter(({ role }) => role === 'villager');
+  const night = game.phaseId;
+  assert.throws(() => setWolfDraft(game, gargoyle, night, first.id), /只有在場的狼隊成員/);
+  assert.throws(() => setWolfDraft(game, first, night, second.id), /只有在場的狼隊成員/);
+  assert.throws(() => setWolfDraft(game, wolf, night, beauty.id), /可指定的玩家/);
+
+  setWolfDraft(game, wolf, night, first.id);
+  assert.deepEqual(viewFor(game, beauty).you.teamDrafts, [{ id: wolf.id, targetId: first.id }]);
+  assert.deepEqual(viewFor(game, beauty).you.teamMoves, []);
+  assert.deepEqual(viewFor(game, gargoyle).you.teamDrafts, []);
+  assert.deepEqual(viewFor(game, first).you.teamDrafts, []);
+  assert.equal(viewFor(game, wolf).you.action.submitted, false);
+  setWolfDraft(game, wolf, night, second.id);
+  assert.deepEqual(viewFor(game, beauty).you.teamDrafts, [{ id: wolf.id, targetId: second.id }]);
+
+  submitMove(game, wolf, night, second.id);
+  assert.deepEqual(viewFor(game, beauty).you.teamDrafts, []);
+  setWolfDraft(game, wolf, night, first.id);
+  assert.deepEqual(viewFor(game, beauty).you.teamMoves, [{ id: wolf.id, targetId: second.id }]);
+  setWolfDraft(game, wolf, night, null);
+  assert.deepEqual(viewFor(game, beauty).you.teamDrafts, []);
+  setWolfDraft(game, beauty, night, first.id);
+  assert.deepEqual(viewFor(game, wolf).you.teamDrafts, [{ id: beauty.id, targetId: first.id }]);
+  submitMove(game, beauty, night, first.id, 'night-skill');
+  assert.deepEqual(viewFor(game, wolf).you.teamDrafts, [{ id: beauty.id, targetId: first.id }]);
+  assert.equal(game.phase, 'night');
+
+  advancePhase(game);
+  assert.equal(first.alive, true);
+  assert.equal(second.alive, false);
+  assert.deepEqual(viewFor(game, beauty).you.teamDrafts, []);
+  assert.throws(() => setWolfDraft(game, wolf, night, first.id), /目前階段/);
+});
+
 test('狼隊可查看彼此的最新襲擊票，最高票平手時從並列對象中選一位', () => {
   const { game, players, host } = makeRoom(7);
   startGame(game, host, game.phaseId);
@@ -487,13 +529,15 @@ test('只有狼人的襲擊票有效，全隊不襲擊或未投票時結算為�
     const { game, host, players } = makeRoom(7);
     startGame(game, host, game.phaseId);
     finishDeal(game);
-    const target = players.find(({ role }) => role === 'villager');
+    const [protectedTarget, draftTarget] = players.filter(({ role }) => role === 'villager');
     const night = game.phaseId;
     for (const player of players.filter(({ role }) => role === 'seer' || role === 'guard')) {
-      submitMove(game, player, night, target.id);
+      submitMove(game, player, night, protectedTarget.id);
     }
+    const wolves = players.filter(({ role }) => role === 'wolf');
+    for (const wolf of wolves) setWolfDraft(game, wolf, night, draftTarget.id);
     if (skip) {
-      for (const wolf of players.filter(({ role }) => role === 'wolf')) submitMove(game, wolf, night, null);
+      for (const wolf of wolves) submitMove(game, wolf, night, null);
     } else {
       assert.equal(game.phase, 'night');
       advancePhase(game);
@@ -615,6 +659,8 @@ test('固定板子依所選人數和角色發牌', () => {
     ['ten-classic', 10, { wolf: 3, seer: 1, witch: 1, hunter: 1, villager: 4 }],
     ['ten-fool', 10, { wolf: 3, seer: 1, witch: 1, hunter: 1, fool: 1, villager: 3 }],
     ['twelve-classic', 12, { wolf: 4, seer: 1, witch: 1, hunter: 1, fool: 1, villager: 4 }],
+    ['wolf-beauty-knight', 12, { wolf: 3, 'wolf-beauty': 1, seer: 1, witch: 1, knight: 1, guard: 1, villager: 4 }],
+    ['gargoyle-gravekeeper', 12, { wolf: 3, gargoyle: 1, seer: 1, witch: 1, hunter: 1, gravekeeper: 1, villager: 4 }],
   ];
   for (const [mode, size, expected] of cases) {
     const { game, host } = makeRoom(1);
@@ -635,8 +681,10 @@ test('自訂板子檢查陣營、角色上限及現有座位', () => {
   const { game, host, players } = makeRoom(6);
   const setCustom = (roles) => setMode(game, host, game.phaseId, 'custom', roles);
   assert.throws(() => setMode(game, players[1], game.phaseId, 'custom', { wolf: 1, villager: 5 }), /只有房主/);
-  assert.throws(() => setCustom({ villager: 6 }), /至少需要 1 張狼人牌/);
+  assert.throws(() => setCustom({ villager: 6 }), /至少需要 1 張狼人陣營牌/);
   assert.throws(() => setCustom({ wolf: 3, villager: 3 }), /狼人須少於/);
+  assert.throws(() => setCustom({ wolf: 1, 'wolf-beauty': 1, gargoyle: 1, villager: 3 }), /狼人須少於/);
+  assert.throws(() => setCustom({ gargoyle: 2, villager: 4 }), /石像鬼最多配置 1 張/);
   assert.throws(() => setCustom({ wolf: 1, knight: 2, villager: 3 }), /騎士最多配置 1 張/);
   assert.throws(() => setCustom({ wolf: 1, other: 1, villager: 4 }), /無法辨識的角色/);
   assert.throws(() => setCustom({ wolf: 1, villager: 3 }), /已有 6 人入座/);
@@ -648,6 +696,154 @@ test('自訂板子檢查陣營、角色上限及現有座位', () => {
   startGame(game, host, game.phaseId);
   assert.equal(players.filter(({ role }) => role === 'knight').length, 1);
   assert.equal(players.filter(({ role }) => role === 'guard').length, 1);
+});
+
+test('狼美人可分別襲擊與魅惑，狼隊看不到魅惑且陪同出局的獵人無法反擊', () => {
+  const { game, host, players } = makeRoom(6);
+  setMode(game, host, game.phaseId, 'custom', { wolf: 1, 'wolf-beauty': 1, hunter: 1, villager: 3 });
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  const beauty = players.find(({ role }) => role === 'wolf-beauty');
+  const wolf = players.find(({ role }) => role === 'wolf');
+  const hunter = players.find(({ role }) => role === 'hunter');
+  const villager = players.find(({ role }) => role === 'villager');
+  const firstNight = game.phaseId;
+  assert.ok(viewFor(game, wolf).you.team.includes(beauty.id));
+  assert.equal(viewFor(game, beauty).you.channel, 'wolf');
+  assert.throws(() => submitMove(game, wolf, firstNight, villager.id, 'night-skill'), /無法執行/);
+  postMessage(game, beauty, 'wolf', '狼隊訊息', firstNight);
+  assert.equal(viewFor(game, wolf).messages.at(-1).message, '狼隊訊息');
+  assert.deepEqual(viewFor(game, villager).messages, []);
+
+  submitMove(game, beauty, firstNight, villager.id, 'night-skill');
+  assert.equal(viewFor(game, beauty).you.nightSkill.targetId, villager.id);
+  assert.equal(viewFor(game, wolf).you.nightSkill, null);
+  assert.deepEqual(viewFor(game, wolf).you.teamMoves, []);
+  submitMove(game, beauty, firstNight, null);
+  assert.deepEqual(viewFor(game, wolf).you.teamMoves, [{ id: beauty.id, targetId: null }]);
+  submitMove(game, wolf, firstNight, null);
+  assert.equal(game.phase, 'discussion');
+  assert.equal(viewFor(game, beauty).you.charmedPlayerId, villager.id);
+  assert.equal(viewFor(game, wolf).you.charmedPlayerId, undefined);
+
+  beginVote(game, host, game.phaseId);
+  advancePhase(game);
+  const nextNight = game.phaseId;
+  assert.throws(() => submitMove(game, beauty, nextNight, villager.id, 'night-skill'), /可指定的玩家/);
+  submitMove(game, beauty, nextNight, hunter.id, 'night-skill');
+  submitMove(game, beauty, nextNight, null);
+  submitMove(game, wolf, nextNight, null);
+  beginVote(game, host, game.phaseId);
+  submitMove(game, villager, game.phaseId, beauty.id);
+  advancePhase(game);
+  assert.equal(game.phase, 'last-words');
+  assert.equal(game.lastWordsPlayerId, beauty.id);
+  assert.equal(hunter.alive, false);
+  finishLastWords(game, beauty, game.phaseId);
+  assert.equal(game.phase, 'night');
+  assert.equal(viewFor(game, hunter).you.action, null);
+});
+
+test('騎士決鬥找出狼美人時，魅惑對象留在場上', () => {
+  const { game, host, players } = makeRoom(5);
+  setMode(game, host, game.phaseId, 'custom', { 'wolf-beauty': 1, knight: 1, villager: 3 });
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  const beauty = players.find(({ role }) => role === 'wolf-beauty');
+  const knight = players.find(({ role }) => role === 'knight');
+  const target = players.find(({ role }) => role === 'villager');
+  submitMove(game, beauty, game.phaseId, target.id, 'night-skill');
+  submitMove(game, beauty, game.phaseId, null);
+  submitMove(game, knight, game.phaseId, beauty.id);
+  assert.equal(beauty.alive, false);
+  assert.equal(knight.alive, true);
+  assert.equal(target.alive, true);
+  assert.equal(game.winner, 'village');
+});
+
+test('狼美人被毒出局時先結算魅惑，再判定勝負', () => {
+  const { game, host, players } = makeRoom(5);
+  setMode(game, host, game.phaseId, 'custom', { 'wolf-beauty': 1, witch: 1, hunter: 1, villager: 2 });
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  const beauty = players.find(({ role }) => role === 'wolf-beauty');
+  const witch = players.find(({ role }) => role === 'witch');
+  const hunter = players.find(({ role }) => role === 'hunter');
+  submitMove(game, beauty, game.phaseId, hunter.id, 'night-skill');
+  submitMove(game, beauty, game.phaseId, null);
+  submitPotion(game, witch, game.phaseId, 'poison', beauty.id);
+  advancePhase(game);
+  assert.equal(beauty.alive, false);
+  assert.equal(hunter.alive, false);
+  assert.equal(game.phase, 'finished');
+  assert.equal(game.winner, 'village');
+});
+
+test('石像鬼私下查驗，接手襲擊後仍可查驗，守墓人只得知白天放逐者的陣營', () => {
+  const { game, host, players } = makeRoom(6);
+  setMode(game, host, game.phaseId, 'custom', { wolf: 1, gargoyle: 1, seer: 1, gravekeeper: 1, villager: 2 });
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  const wolf = players.find(({ role }) => role === 'wolf');
+  const gargoyle = players.find(({ role }) => role === 'gargoyle');
+  const seer = players.find(({ role }) => role === 'seer');
+  const keeper = players.find(({ role }) => role === 'gravekeeper');
+  const villager = players.find(({ role }) => role === 'villager');
+  const firstNight = game.phaseId;
+  assert.equal(viewFor(game, gargoyle).you.action, null);
+  assert.deepEqual(viewFor(game, gargoyle).you.team, []);
+  assert.ok(viewFor(game, wolf).you.action.targets.includes(gargoyle.id));
+  assert.deepEqual(viewFor(game, wolf).you.team, [wolf.id]);
+  assert.deepEqual(viewFor(game, keeper).you.visions, []);
+  postMessage(game, wolf, 'wolf', '只有狼隊可見', firstNight);
+  assert.deepEqual(viewFor(game, gargoyle).messages, []);
+  assert.throws(() => postMessage(game, gargoyle, 'wolf', '加入狼隊', firstNight), /無法在此頻道/);
+  submitMove(game, gargoyle, firstNight, keeper.id, 'night-skill');
+  submitMove(game, wolf, firstNight, null);
+  submitMove(game, seer, firstNight, gargoyle.id);
+  assert.deepEqual(viewFor(game, gargoyle).you.visions, [{ round: 1, name: keeper.name, role: 'gravekeeper' }]);
+  assert.deepEqual(viewFor(game, seer).you.visions, [{ round: 1, name: gargoyle.name, wolf: true }]);
+
+  beginVote(game, host, game.phaseId);
+  submitMove(game, seer, game.phaseId, wolf.id);
+  advancePhase(game);
+  finishLastWords(game, wolf, game.phaseId);
+  assert.equal(game.winner, null);
+  const exileResult = { round: 1, name: wolf.name, wolf: true };
+  assert.deepEqual(viewFor(game, keeper).you.visions, [exileResult]);
+  assert.deepEqual(viewFor(game, villager).you.visions, []);
+  assert.equal(viewFor(game, gargoyle).you.action.kind, 'wolf');
+  assert.equal(viewFor(game, gargoyle).you.nightSkill.kind, 'inspect');
+
+  const nextNight = game.phaseId;
+  submitMove(game, gargoyle, nextNight, seer.id, 'night-skill');
+  submitMove(game, gargoyle, nextNight, villager.id);
+  submitMove(game, seer, nextNight, null);
+  assert.equal(villager.alive, false);
+  assert.deepEqual(viewFor(game, gargoyle).you.visions.at(-1), { round: 2, name: seer.name, role: 'seer' });
+  beginVote(game, host, game.phaseId);
+  advancePhase(game);
+  assert.deepEqual(viewFor(game, keeper).you.visions, [exileResult]);
+});
+
+test('最後一個同伴離席時，石像鬼先前提交的查驗仍是查驗', () => {
+  const { game, host, players } = makeRoom(5);
+  setMode(game, host, game.phaseId, 'custom', { wolf: 1, gargoyle: 1, villager: 3 });
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  const wolf = players.find(({ role }) => role === 'wolf');
+  const gargoyle = players.find(({ role }) => role === 'gargoyle');
+  const villager = players.find(({ role }) => role === 'villager');
+  const night = game.phaseId;
+  submitMove(game, gargoyle, night, villager.id, 'night-skill');
+  removePlayer(game, wolf);
+  assert.equal(game.phase, 'night');
+  assert.equal(viewFor(game, gargoyle).you.action.submitted, false);
+  assert.equal(viewFor(game, gargoyle).you.nightSkill.targetId, villager.id);
+  submitMove(game, gargoyle, night, null);
+  assert.equal(game.phase, 'discussion');
+  assert.equal(villager.alive, true);
+  assert.equal(viewFor(game, gargoyle).you.visions.at(-1).role, 'villager');
 });
 
 test('自訂局守衛先抵擋狼襲，再交給女巫用藥', () => {

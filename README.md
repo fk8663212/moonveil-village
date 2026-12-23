@@ -37,13 +37,15 @@ QR Code 由隨專案提供的 qrcode-generator 2.0.4 在瀏覽器內產生。[�
 | 十人預女獵 | 3 | 預言家、女巫、獵人 | 4 |
 | 十人愚者板 | 3 | 預言家、女巫、獵人、愚者 | 3 |
 | 十二人標準板 | 4 | 預言家、女巫、獵人、愚者 | 4 |
+| 狼美人騎士 | 3 | 狼美人、預言家、女巫、騎士、守衛 | 4 |
+| 石像鬼守墓人 | 3 | 石像鬼、預言家、女巫、獵人、守墓人 | 4 |
 
-自訂板子可配置 4–12 張牌。至少放入一張狼人牌，並讓狼人少於村民陣營。每個特殊角色各最多一張。牌數至少涵蓋已入座的玩家。
+自訂板子可配置 4–12 張牌。至少放入一張狼人陣營牌，並讓狼人陣營少於村民陣營。每個特殊角色各最多一張。牌數至少涵蓋已入座的玩家。
 
 ## 對局流程
 
 - 發牌 30 秒。點擊卡背即可翻開自己的身分牌，再按「我準備好了」。全員準備好或倒數結束時進入第一夜。倒數後仍可在「你的身分」翻牌。
-- 夜間 45 秒。狼隊可在座位即時查看彼此的襲擊目標和票數。最高票者成為襲擊目標，最高票平手時從並列者隨機選一位。整隊沒有襲擊票時，當晚沒有狼襲。
+- 夜間 45 秒。狼人點選座位時，隊友就會看到暫選目標。按「確認襲擊」後才計入狼票。最高票者成為襲擊目標，最高票平手時從並列者隨機選一位。整隊沒有襲擊票時，當晚沒有狼襲。
 - 預言家可在夜間查驗陣營，守衛可抵擋狼襲。守衛可自守，同一人須隔夜才能再守。夜間無人出局時，天亮會顯示「平安夜」。
 - 白天預設自由討論 90 秒。房主可在大廳的「討論設定」切換為輪流發言，並設定 5–180 秒。自由討論設定全體時間，輪流發言設定每人時間（預設 45 秒）。
 - 輪流發言依座位順序進行，只有目前的發言者能在廣場送出訊息。發言者可按「發言完畢」，時間到也會交棒。交棒時會略過出局或離線的座位，最後一位完成後進入投票。
@@ -56,13 +58,35 @@ QR Code 由隨專案提供的 qrcode-generator 2.0.4 在瀏覽器內產生。[�
 ### 特殊角色
 
 - 狼隊選完襲擊對象後，女巫有 25 秒決定用藥。每局有一瓶解藥和一瓶毒藥，每晚可用一瓶。守衛優先抵擋襲擊，女巫可救當夜仍遭襲擊的目標，包含自己。毒藥可讓一位其他存活玩家出局。用藥在倒數結束時生效。
-- 獵人因夜間行動或白天投票出局時，有 25 秒選擇帶走一位存活玩家，或放棄反擊。反擊結算之後會重新判定勝負。
+- 獵人因狼襲、毒藥或白天投票出局時，有 25 秒選擇帶走一位存活玩家，或放棄反擊。反擊結算之後會重新判定勝負。
 - 騎士可在白天討論時發起一次公開決鬥。挑中狼人時，該狼人出局，結算後進入夜晚。挑中村民陣營時，騎士出局，結算後討論繼續。 [維基學院的騎士規則](https://zh.wikiversity.org/wiki/狼人殺/遊戲角色/騎士)
 - 愚者首次在投票中被放逐時公開身分、留在場上，往後只保留發言權。這張牌的原型是維基學院的「白痴」。 [維基學院的角色規則](https://zh.wikiversity.org/wiki/狼人殺/遊戲角色/白痴)
+- 狼美人在同一段夜間倒數內分別提交襲擊與魅惑。同一人須隔夜才能再次魅惑。狼美人因投票、毒藥或獵人反擊出局時，當前魅惑對象也會出局。若騎士在決鬥中擊敗狼美人，魅惑對象留在場上。 [狼美人各板子規則](https://zh.wikiversity.org/wiki/狼人殺/遊戲角色/狼美人)
+- 石像鬼屬於狼人陣營，和狼隊互不相認，每晚可私下查驗一人的確切身分。其餘狼人都出局後，石像鬼可在同一晚分別提交襲擊與查驗。 [石像鬼規則](https://langrensha.net/news/20240905-5.html)
+- 守墓人從第二晚起在自己的身分區看到上一個白天被投票放逐者的陣營。 [守墓人規則](https://zh.wikiversity.org/wiki/狼人殺/遊戲角色/守墓人)
 
 執行 `node --test` 可檢查板子門檻與發牌、輪流發言、投票與遺言、暫停與繼續、身分隱私及特殊角色的結算。
 
 ## 主視覺
+
+### 新角色卡面
+
+三張卡面由內建 ImageGen 依現有牌框生成，再轉成 WebP。每張圖使用下列提示詞，將 `{subject}` 與 `{title}` 換成對應內容。
+
+```text
+Use case: stylized-concept. Asset type: a single original portrait-format 2:3 face of a printed Moonveil Village role card, as flat full-bleed artwork. Match the supplied card’s charcoal paper grain, fine antique gold double border, corner pine sprigs, crescent medallion, arched illustration and dark bottom title panel. Keep the frame on all four sides and make the new subject distinct and legible at thumbnail size. Restrained painterly detail and naturalistic matte shading. No other lettering, logos, watermark, perspective mockup, or outer margins.
+Input image: visual reference for this deck's frame and lettering. Replace its character, illustration and title with the new role.
+Subject: {subject}
+Text (verbatim): “{title}”. Use exactly these three Traditional Chinese characters, centered in large warm ivory lettering in the bottom title panel.
+```
+
+| `{title}` 與卡面 | 參考卡面 | `{subject}` |
+| --- | --- | --- |
+| [狼美人](public/assets/cards/wolf-beauty.webp) | 女巫 | A composed adult woman in a high-collared wine-red cloak holds a thorned rose. In a moonlit winter manor woods, a faint wolf-shaped shadow falls behind her. Muted burgundy, black and antique gold. |
+| [石像鬼](public/assets/cards/gargoyle.webp) | 騎士 | A weathered winged gargoyle of slate stone crouches on a village bell tower high above the mist, with folded wings and a focused, watchful posture. Cool silver moonlight, aged stone and deep dusk violet. |
+| [守墓人](public/assets/cards/gravekeeper.webp) | 騎士 | A weathered village gravekeeper in a heavy earth-toned coat tends a quiet graveyard, carrying a warm lantern beside mossy headstones and cypress silhouettes. Amber lantern light against blue-green mist. A humane, solemn figure. |
+
+### 村莊背景
 
 [`public/assets/moonveil.webp`](public/assets/moonveil.webp) 使用內建 ImageGen 產生，並轉為 WebP。生成提示如下。
 

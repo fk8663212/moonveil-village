@@ -358,6 +358,7 @@ input::placeholder { color: #9799ae; opacity: 1; }
 .seat-status .dot { width: 5px; height: 5px; }
 .seat-ballot { color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .seat-ballot strong { color: #f5bfd0; }
+.seat-ballot.draft strong { color: #c2afff; }
 .avatar {
   display: inline-grid;
   place-items: center;
@@ -377,6 +378,10 @@ input::placeholder { color: #9799ae; opacity: 1; }
 .role-counts { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 13px; }
 .seat-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
 .seat-actions p { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.night-action-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 13px; }
+.night-action-switch .button { justify-content: space-between; flex-wrap: wrap; }
+.night-action-switch small { color: var(--muted); font-size: 12px; }
+.night-action-switch .button[aria-pressed="true"] { border-color: #a78ad3; background: #342a4c; }
 
 .identity-card > h2 { margin-bottom: 12px; }
 .identity-row { display: flex; align-items: center; gap: 10px; }

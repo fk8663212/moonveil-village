@@ -3,6 +3,7 @@ export const MAX_PLAYERS = 12;
 export const NAME_LIMIT = 16;
 export const MESSAGE_LIMIT = 300;
 export const ROOM_CODE = /^[A-HJ-NP-Z2-9]{6}$/;
+const WOLF_FACTION = '狼人陣營';
 
 export const MODES = Object.freeze({
   basic: { name: '基礎模式', minimum: MIN_PLAYERS, maximum: 10 },
@@ -14,6 +15,8 @@ export const MODES = Object.freeze({
   'ten-classic': { name: '十人預女獵', roles: { wolf: 3, seer: 1, witch: 1, hunter: 1, villager: 4 } },
   'ten-fool': { name: '十人愚者板', roles: { wolf: 3, seer: 1, witch: 1, hunter: 1, fool: 1, villager: 3 } },
   'twelve-classic': { name: '十二人標準板', roles: { wolf: 4, seer: 1, witch: 1, hunter: 1, fool: 1, villager: 4 } },
+  'wolf-beauty-knight': { name: '狼美人騎士', roles: { wolf: 3, 'wolf-beauty': 1, seer: 1, witch: 1, knight: 1, guard: 1, villager: 4 } },
+  'gargoyle-gravekeeper': { name: '石像鬼守墓人', roles: { wolf: 3, gargoyle: 1, seer: 1, witch: 1, hunter: 1, gravekeeper: 1, villager: 4 } },
   custom: { name: '自訂板子', minimum: MIN_PLAYERS, maximum: MAX_PLAYERS },
 });
 
@@ -38,7 +41,7 @@ export function discussionError(mode, seconds) {
 export const ROLES = Object.freeze({
   wolf: {
     name: '狼人',
-    faction: '狼人陣營',
+    faction: WOLF_FACTION,
     card: '/assets/cards/wolf.webp',
     icon: 'wolf',
     color: 'rose',
@@ -85,7 +88,7 @@ export const ROLES = Object.freeze({
     card: '/assets/cards/hunter.webp',
     icon: 'bow',
     color: 'amber',
-    description: '出局時可以指定一位存活玩家一起出局。',
+    description: '因狼襲、毒藥或投票出局後，可指定一位存活玩家一起出局。',
     unique: true,
   },
   knight: {
@@ -106,7 +109,38 @@ export const ROLES = Object.freeze({
     description: '第一次被投票放逐時公開身分、留在場上，之後只保留發言權。',
     unique: true,
   },
+  'wolf-beauty': {
+    name: '狼美人',
+    faction: WOLF_FACTION,
+    card: '/assets/cards/wolf-beauty.webp',
+    icon: 'sparkle',
+    color: 'rose',
+    unique: true,
+    description: '每晚參與狼隊襲擊，並可魅惑一人。因放逐、毒藥或獵人反擊出局時，魅惑對象也會出局。',
+  },
+  gargoyle: {
+    name: '石像鬼',
+    faction: WOLF_FACTION,
+    card: '/assets/cards/gargoyle.webp',
+    icon: 'eye',
+    color: 'rose',
+    unique: true,
+    description: '與狼隊互不相認，每晚可查驗一人的確切身分。其餘狼人出局後接手襲擊，並保留查驗。',
+  },
+  gravekeeper: {
+    name: '守墓人',
+    faction: '村民陣營',
+    card: '/assets/cards/gravekeeper.webp',
+    icon: 'book',
+    color: 'teal',
+    unique: true,
+    description: '夜晚可得知上一個白天被投票放逐者的陣營。',
+  },
 });
+
+export function isWolfRole(role) {
+  return ROLES[role]?.faction === WOLF_FACTION;
+}
 
 export function countRoles(roles) {
   return Object.values(roles).reduce((total, count) => total + count, 0);
@@ -129,8 +163,8 @@ export function customRoleError(roles) {
   }
   const total = countRoles(roles);
   if (total < MIN_PLAYERS || total > MAX_PLAYERS) return `請配置 ${MIN_PLAYERS}–${MAX_PLAYERS} 張身分牌。`;
-  const wolves = roles.wolf ?? 0;
-  if (wolves === 0) return '至少需要 1 張狼人牌。';
+  const wolves = Object.entries(roles).reduce((sum, [role, count]) => sum + (isWolfRole(role) ? count : 0), 0);
+  if (wolves === 0) return '至少需要 1 張狼人陣營牌。';
   if (wolves >= total - wolves) return '狼人須少於村民陣營。';
   return '';
 }

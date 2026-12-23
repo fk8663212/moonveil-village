@@ -2,9 +2,9 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import {
-  GameError, addPlayer, advancePhase, beginVote, chooseHost, createGame, finishLastWords, finishSpeech,
+  GameError, addPlayer, advancePhase, beginVote, chooseHost, createGame, finishLastWords, finishSpeech, isPackWolf,
   postMessage, readyForNight, rematch, removePlayer, revealRole, setDiscussion, setMode, setPaused,
-  startGame, submitMove, submitPotion, viewFor,
+  setWolfDraft, startGame, submitMove, submitPotion, viewFor,
 } from './game.mjs';
 import { ROLES, ROOM_CODE } from './public/rules.mjs';
 
@@ -155,8 +155,12 @@ function handleAction(room, session, body) {
     case 'resume':
       setPaused(game, player, phaseId, type === 'pause');
       break;
+    case 'wolf-draft':
+      if (setWolfDraft(game, player, phaseId, targetId)) publishWolfDrafts(room);
+      return;
     case 'move':
-      submitMove(game, player, phaseId, targetId);
+    case 'night-skill':
+      submitMove(game, player, phaseId, targetId, type);
       break;
     case 'potion':
       submitPotion(game, player, phaseId, potion, targetId);
@@ -233,11 +237,21 @@ function publish(room, playerActivity = true) {
     }, Math.max(0, game.deadline - Date.now()));
     room.timer.unref();
   }
+  for (const session of room.sessions.values()) sendSnapshot(game, session);
+}
+
+function publishWolfDrafts(room) {
+  room.lastActivity = Date.now();
   for (const session of room.sessions.values()) {
-    if (!session.streams.size) continue;
-    const frame = `data: ${JSON.stringify(viewFor(game, session.player))}\n\n`;
-    for (const response of session.streams) writeStream(response, frame);
+    const { player } = session;
+    if (player.roleRevealed && isPackWolf(player.role)) sendSnapshot(room.game, session);
   }
+}
+
+function sendSnapshot(game, { player, streams }) {
+  if (!streams.size) return;
+  const frame = `data: ${JSON.stringify(viewFor(game, player))}\n\n`;
+  for (const response of streams) writeStream(response, frame);
 }
 
 function writeStream(response, frame) {
