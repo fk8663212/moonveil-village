@@ -2,7 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import {
-  GameError, addPlayer, advancePhase, beginVote, chooseHost, createGame, finishLastWords, finishSpeech, isPackWolf,
+  GameError, addPlayer, advancePhase, advanceTable, beginVote, chooseHost, createGame, finishLastWords, finishSpeech, isPackWolf,
   playerNamed, postMessage, readyForNight, rematch, removePlayer, revealRole, setDiscussion, setMode, setPaused,
   setWolfDraft, startGame, submitMove, submitPotion, viewFor,
 } from './game.mjs';
@@ -24,6 +24,7 @@ const files = await Promise.all([
   ['/app.mjs', 'app.mjs', 'text/javascript; charset=utf-8'],
   ['/rules.mjs', 'rules.mjs', 'text/javascript; charset=utf-8'],
   ['/sound.mjs', 'sound.mjs', 'text/javascript; charset=utf-8'],
+  ['/narrator.mjs', 'narrator.mjs', 'text/javascript; charset=utf-8'],
   ['/icons.mjs', 'icons.mjs', 'text/javascript; charset=utf-8'],
   ['/vendor/qrcode.mjs', 'vendor/qrcode.mjs', 'text/javascript; charset=utf-8'],
   ['/assets/icon.svg', 'assets/icon.svg', 'image/svg+xml'],
@@ -67,14 +68,15 @@ const server = createServer(async (request, response) => {
 
 async function handleApi(request, response, path) {
   if (request.method === 'POST' && path === '/api/rooms') {
-    const { name } = await readJson(request);
+    const { name, table = false } = await readJson(request);
+    if (typeof table !== 'boolean') throw new GameError('請選擇房間類型。', 400);
     if (rooms.size >= ROOM_LIMIT) throw new GameError('目前房間太多，請稍後再試。', 503);
     let code;
     do {
       code = Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
     } while (rooms.has(code));
-    const room = { game: createGame(code), sessions: new Map(), timer: null, lastActivity: Date.now() };
-    const entry = register(room, name);
+    const room = { game: createGame(code, table), sessions: new Map(), timer: null, lastActivity: Date.now() };
+    const entry = table ? openSession(room, room.game.narrator) : register(room, name);
     rooms.set(code, room);
     reply(response, 201, entry);
     return;
@@ -122,6 +124,10 @@ function handleAction(room, session, body) {
   }
   const { player } = session;
   const { type, phaseId, dealId, targetId, channel, message, mode, potion, customRoles, seconds, untimed } = body;
+  if (type === 'leave' && player === game.narrator) {
+    closeRoom(room);
+    return;
+  }
   if (type === 'leave') {
     dropSession(room, session);
     removePlayer(game, player);
@@ -153,6 +159,9 @@ function handleAction(room, session, body) {
     case 'begin-vote':
       beginVote(game, player, phaseId);
       break;
+    case 'advance':
+      advanceTable(game, player, phaseId);
+      break;
     case 'finish-speech':
       finishSpeech(game, player, phaseId);
       break;
@@ -181,7 +190,7 @@ function handleAction(room, session, body) {
   }
 
   if (type === 'start' || type === 'rematch') {
-    const seats = new Set(game.players.map(({ id }) => id));
+    const seats = new Set([game.narrator?.id, ...game.players.map(({ id }) => id)]);
     for (const member of room.sessions.values()) {
       if (!seats.has(member.player.id)) dropSession(room, member);
     }
@@ -190,7 +199,10 @@ function handleAction(room, session, body) {
 }
 
 function register(room, name) {
-  const player = addPlayer(room.game, name);
+  return openSession(room, addPlayer(room.game, name));
+}
+
+function openSession(room, player) {
   const token = randomBytes(32).toString('base64url');
   const session = { token, player, streams: new Set(), graceTimer: null, opened: false, lastSeen: 0 };
   room.sessions.set(token, session);
@@ -245,9 +257,10 @@ function stream(room, session, response) {
 
 function holdSeat(room, session) {
   clearTimeout(session.graceTimer);
+  const keepsSeat = () => room.game.phase !== 'lobby' || session.player === room.game.narrator;
   session.graceTimer = setTimeout(() => {
     if (session.player.connected) return;
-    if (room.game.phase !== 'lobby') {
+    if (keepsSeat()) {
       session.player.away = true;
       chooseHost(room.game);
       publish(room, false);
@@ -257,7 +270,7 @@ function holdSeat(room, session) {
     removePlayer(room.game, session.player);
     if (room.sessions.size === 0) closeRoom(room);
     else publish(room);
-  }, room.game.phase === 'lobby' ? SEAT_GRACE_MS : HOST_GRACE_MS);
+  }, keepsSeat() ? HOST_GRACE_MS : SEAT_GRACE_MS);
   session.graceTimer.unref();
 }
 

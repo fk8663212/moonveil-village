@@ -84,6 +84,22 @@ describe('伺服器', { concurrency: true }, () => {
     assert.equal(streams[3].state().players[0].connected, true);
   });
 
+  test('主機當天神的房間不需暱稱，開局後主機仍在，主機離開會關閉房間', async () => {
+    const table = await post('/api/rooms', { table: true });
+    const screen = await connect(table);
+    for (const name of ['甲', '乙', '丙', '丁']) await connect(await post(`/api/rooms/${table.code}/join`, { name }));
+    await until(() => screen.text.includes('data: ') && screen.state().players.filter(({ connected }) => connected).length === 4);
+    const { narratorId, hostId, phaseId } = screen.state();
+    assert.equal(hostId, narratorId);
+    await post(`/api/rooms/${table.code}/action`, { type: 'start', phaseId }, table.token);
+    await until(() => screen.state().phase === 'deal');
+    await post(`/api/rooms/${table.code}/action`, { type: 'advance', phaseId: screen.state().phaseId }, table.token);
+    await until(() => screen.state().nightStep === 'close');
+    await post(`/api/rooms/${table.code}/action`, { type: 'leave' }, table.token);
+    await until(() => screen.ended);
+    await assert.rejects(post(`/api/rooms/${table.code}/join`, { name: '甲' }), /找不到這個房間/);
+  });
+
   test('對局中房主短暫斷線保留身分，離線滿 15 秒才移交', async () => {
     const host = await post('/api/rooms', { name: '房主' });
     const seats = [host];

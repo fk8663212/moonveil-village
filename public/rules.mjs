@@ -23,6 +23,8 @@ export const MODES = Object.freeze({
 export const PHASE_SECONDS = Object.freeze({
   deal: 30, night: 45, witch: 25, discussion: 90, vote: 40, 'tie-speech': 30, 'last-words': 30, hunter: 25,
 });
+// Face-to-face games: eyes close, each role is called in turn, then results are announced.
+export const TABLE_SECONDS = Object.freeze({ close: 7, turn: 50, quiet: [16, 23], settle: 5, dawn: 15, verdict: 15 });
 export const DISCUSSION_MODES = Object.freeze({
   free: { name: '自由討論', defaultSeconds: PHASE_SECONDS.discussion },
   turns: { name: '輪流發言', defaultSeconds: 45 },

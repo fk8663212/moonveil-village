@@ -473,6 +473,35 @@ input::placeholder { color: #9799ae; opacity: 1; }
 .spinner { display: inline-block; width: 28px; height: 28px; flex: none; border: 2px solid #b394ef42; border-top-color: var(--purple); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+.room-type { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.room-type legend { margin-bottom: 6px; padding: 0; font-size: 14px; font-weight: 600; }
+.room-type label { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid #36364c; border-radius: 9px; background: var(--field); cursor: pointer; }
+.room-type label:has(:checked) { border-color: #a78ad3; background: #2b2440; }
+.room-type label:has(:focus-visible) { outline: 2px solid #c8b3ff; outline-offset: 2px; }
+.room-type input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: #aa91f2; }
+.room-type span { color: var(--muted); font-size: 12px; }
+.room-type b { display: block; color: var(--ink); font-size: 14px; }
+
+.night-result { font-size: 20px; color: var(--ink); }
+.narrating .room-grid { grid-template-columns: minmax(0, 1fr); }
+.narrating .phase-card { min-height: min(56vh, 520px); padding: clamp(20px, 4vw, 44px); }
+.narrating .seats-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.stage { display: grid; justify-items: center; gap: clamp(16px, 3vh, 28px); text-align: center; }
+.stage-top { display: flex; align-items: center; gap: 14px; color: #d8cdf0; font-size: 18px; }
+.stage-top .timer { font-size: 22px; }
+.stage h2 { font: 700 clamp(2.2rem, 6.4vw, 4.6rem)/1.25 var(--serif); letter-spacing: .04em; overflow-wrap: anywhere; }
+.stage-detail { color: #d3d2e3; font-size: clamp(1rem, 2vw, 1.35rem); overflow-wrap: anywhere; }
+.stage-detail strong { color: #f1e4ff; }
+.stage .phase-actions { justify-content: center; }
+.stage .button { min-height: 54px; padding-inline: 26px; font-size: 18px; }
+.stage-steps { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.stage-steps li { padding: 5px 13px; border: 1px solid #45415b; border-radius: 100px; color: var(--muted); background: #17182690; font-size: 15px; }
+.stage-steps [aria-current] { border-color: #c1aafa; background: #c1aafa; color: #1d142f; font-weight: 700; }
+.stage-lobby { display: grid; grid-template-columns: 232px minmax(0, 1fr); align-items: center; gap: clamp(20px, 4vw, 48px); }
+.stage-invite { display: grid; justify-items: center; gap: 12px; }
+.stage-invite strong { color: #e3d2ff; font-size: 30px; letter-spacing: .15em; font-variant-numeric: tabular-nums; }
+.stage-setup { display: grid; gap: 17px; }
+
 @media (max-width: 940px) {
   .shell { width: calc(100% - 48px); }
   .landing-grid { grid-template-columns: minmax(0, 1fr) minmax(290px, 320px); gap: 16px; }
@@ -494,6 +523,7 @@ input::placeholder { color: #9799ae; opacity: 1; }
   .nav-link svg { width: 14px; height: 14px; }
   main.shell { padding-block: 18px 30px; }
   .landing-grid, .room-grid { grid-template-columns: minmax(0, 1fr); }
+  .stage-lobby { grid-template-columns: minmax(0, 1fr); }
   .hero { min-height: 340px; background-position: 60% 51%; }
   .hero-content { padding: 25px 23px; }
   .hero h1 { font-size: clamp(3.05rem, 10vw, 4.2rem); margin-block: 15px; }
