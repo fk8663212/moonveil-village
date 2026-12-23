@@ -11,7 +11,9 @@ const avatarColors = ['violet', 'teal', 'gold', 'rose'];
 const sessionKey = 'moonveil-seat';
 const lastSeatKey = 'moonveil-last-seat';
 const soundKey = 'moonveil-sound';
-const STREAM_SILENCE_MS = 40_000;
+// The server sends a heartbeat every 5 seconds.
+const STREAM_SILENCE_MS = 15_000;
+const REQUEST_TIMEOUT_MS = 8_000;
 const timeFormat = new Intl.DateTimeFormat('zh-Hant', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const actionText = {
   wolf: ['點選座位後確認襲擊，也可以選擇不襲擊。', '確認襲擊', '不襲擊'],
@@ -49,6 +51,7 @@ let toastTimer;
 let soundOn = getStorage('localStorage', soundKey) !== 'off';
 let warningPhase = null;
 let lastByteAt = 0;
+let retryDelay = 500;
 let dropStream = () => {};
 let retryNow = () => {};
 let wakeLock = null;
@@ -204,7 +207,8 @@ document.addEventListener('click', (event) => {
 
 setInterval(() => {
   updateCountdown();
-  if (connected && Date.now() - lastByteAt > STREAM_SILENCE_MS) dropStream();
+  // After a network change a request can hang on a dead connection, so new attempts time out too.
+  if (session && Date.now() - lastByteAt > (connected ? STREAM_SILENCE_MS : REQUEST_TIMEOUT_MS)) dropStream();
 }, 250);
 
 function setEntryMode(next, code) {
@@ -284,7 +288,8 @@ function openRoom(entry) {
 function resumeConnection() {
   if (document.visibilityState !== 'visible' || !session) return;
   keepScreenOn();
-  if (connected && Date.now() - lastByteAt > 17_000) dropStream();
+  retryDelay = 500;
+  if (!connected || Date.now() - lastByteAt > 7_000) dropStream();
   retryNow();
 }
 
@@ -337,12 +342,13 @@ function showScreen(screen) {
 }
 
 async function watchRoom(current, signal) {
-  let backoff = 500;
+  retryDelay = 500;
   while (!signal.aborted) {
     const attempt = new AbortController();
     const abort = () => attempt.abort();
     signal.addEventListener('abort', abort, { once: true });
     dropStream = abort;
+    lastByteAt = Date.now();
     try {
       const response = await fetch(`/api/rooms/${current.code}/stream`, {
         headers: { Authorization: `Bearer ${current.token}` },
@@ -375,9 +381,13 @@ async function watchRoom(current, signal) {
             closeRoom('你的座位已在其他分頁開啟，這個分頁已中斷連線。');
             return;
           }
+          if (frame === ': heartbeat') {
+            // Answering lets the server notice phones that vanished without closing the connection.
+            post(`/api/rooms/${current.code}/action`, { type: 'alive' }, current.token).catch(() => {});
+          }
           if (!frame.startsWith('data: ')) continue;
           connected = true;
-          backoff = 500;
+          retryDelay = 500;
           applySnapshot(JSON.parse(frame.slice(6)));
         }
       }
@@ -390,9 +400,9 @@ async function watchRoom(current, signal) {
     if (room) renderRoom();
     await new Promise((resolve) => {
       retryNow = resolve;
-      setTimeout(resolve, backoff);
+      setTimeout(resolve, retryDelay);
     });
-    backoff = Math.min(5000, backoff * 2);
+    retryDelay = Math.min(5000, retryDelay * 2);
   }
 }
 
@@ -425,16 +435,22 @@ function applySnapshot(snapshot) {
 
 async function post(path, body, token) {
   let response;
+  let result;
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS);
   try {
     response = await fetch(path, {
       method: 'POST',
+      signal: timeout.signal,
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify(body),
     });
+    result = await response.json().catch(() => ({}));
   } catch {
     throw new Error('無法連上伺服器，請確認網路後重試。');
+  } finally {
+    clearTimeout(timer);
   }
-  const result = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(result.error ?? '這個操作暫時無法完成。');
     error.status = response.status;

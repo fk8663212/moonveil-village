@@ -72,7 +72,7 @@ export function playerNamed(game, input) {
 export function addPlayer(game, input) {
   if (game.phase !== 'lobby') {
     throw new GameError(playerNamed(game, input)
-      ? '這個座位目前仍在線。請先關閉原本的遊戲分頁，稍後再試。'
+      ? '這個座位目前仍在線。請先關閉原本的遊戲分頁，等約半分鐘再試。'
       : '這個房間已經開局。要回到原本的座位，請輸入開局時的暱稱。');
   }
   const { maximum } = boardLimits(game.mode, game.customRoles);

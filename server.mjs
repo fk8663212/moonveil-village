@@ -14,6 +14,8 @@ const ROOM_IDLE_MS = 2 * 60 * 60 * 1000;
 const SEAT_GRACE_MS = 90 * 1000;
 const HOST_GRACE_MS = 15 * 1000;
 const STREAM_LIMIT = 3;
+const HEARTBEAT_MS = 5 * 1000;
+const SEAT_SILENCE_MS = 20 * 1000;
 const rooms = new Map();
 
 const files = await Promise.all([
@@ -112,6 +114,8 @@ async function handleApi(request, response, path) {
 
 function handleAction(room, session, body) {
   const { game } = room;
+  session.lastSeen = Date.now();
+  if (body.type === 'alive') return;
   if (game.deadline && game.deadline <= Date.now()) {
     advancePhase(game);
     publish(room);
@@ -188,7 +192,7 @@ function handleAction(room, session, body) {
 function register(room, name) {
   const player = addPlayer(room.game, name);
   const token = randomBytes(32).toString('base64url');
-  const session = { token, player, streams: new Set(), graceTimer: null, opened: false };
+  const session = { token, player, streams: new Set(), graceTimer: null, opened: false, lastSeen: 0 };
   room.sessions.set(token, session);
   holdSeat(room, session);
   return { code: room.game.code, token, state: viewFor(room.game, player) };
@@ -225,6 +229,7 @@ function stream(room, session, response) {
   session.player.connected = true;
   session.player.away = false;
   session.opened = true;
+  session.lastSeen = Date.now();
   chooseHost(room.game, room.game.phase === 'finished');
   publish(room);
 
@@ -305,15 +310,21 @@ function closeRoom(room) {
 const keepAlive = setInterval(() => {
   for (const room of rooms.values()) {
     let connected = false;
-    for (const { streams } of room.sessions.values()) {
+    for (const { streams, lastSeen } of room.sessions.values()) {
+      // A phone that changes network never closes its old connection. Closing it here frees the seat.
+      const silent = Date.now() - lastSeen > SEAT_SILENCE_MS;
       for (const response of streams) {
+        if (silent) {
+          response.destroy();
+          continue;
+        }
         connected = true;
         writeStream(response, ': heartbeat\n\n');
       }
     }
     if (!connected && Date.now() - room.lastActivity > ROOM_IDLE_MS) closeRoom(room);
   }
-}, 15_000);
+}, HEARTBEAT_MS);
 keepAlive.unref();
 
 async function readJson(request) {
@@ -340,7 +351,10 @@ async function readJson(request) {
 }
 
 function reply(response, status, value) {
-  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  // An idle connection kept for reuse would stall the first request after a phone changes network.
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close',
+  });
   response.end(JSON.stringify(value));
 }
 
