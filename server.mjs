@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import {
   GameError, addPlayer, advancePhase, beginVote, chooseHost, createGame, finishLastWords, finishSpeech, isPackWolf,
-  postMessage, readyForNight, rematch, removePlayer, revealRole, setDiscussion, setMode, setPaused,
+  playerNamed, postMessage, readyForNight, rematch, removePlayer, revealRole, setDiscussion, setMode, setPaused,
   setWolfDraft, startGame, submitMove, submitPotion, viewFor,
 } from './game.mjs';
 import { ROLES, ROOM_CODE } from './public/rules.mjs';
@@ -21,6 +21,7 @@ const files = await Promise.all([
   ['/styles.css', 'styles.css', 'text/css; charset=utf-8'],
   ['/app.mjs', 'app.mjs', 'text/javascript; charset=utf-8'],
   ['/rules.mjs', 'rules.mjs', 'text/javascript; charset=utf-8'],
+  ['/sound.mjs', 'sound.mjs', 'text/javascript; charset=utf-8'],
   ['/icons.mjs', 'icons.mjs', 'text/javascript; charset=utf-8'],
   ['/vendor/qrcode.mjs', 'vendor/qrcode.mjs', 'text/javascript; charset=utf-8'],
   ['/assets/icon.svg', 'assets/icon.svg', 'image/svg+xml'],
@@ -85,7 +86,7 @@ async function handleApi(request, response, path) {
   if (!room) throw new GameError('找不到這個房間，請確認房間碼。', 404);
 
   if (request.method === 'POST' && operation === 'join') {
-    const entry = register(room, body.name);
+    const entry = reclaimSeat(room, body.name) ?? register(room, body.name);
     publish(room);
     reply(response, 201, entry);
     return;
@@ -116,7 +117,7 @@ function handleAction(room, session, body) {
     publish(room);
   }
   const { player } = session;
-  const { type, phaseId, dealId, targetId, channel, message, mode, potion, customRoles, seconds } = body;
+  const { type, phaseId, dealId, targetId, channel, message, mode, potion, customRoles, seconds, untimed } = body;
   if (type === 'leave') {
     dropSession(room, session);
     removePlayer(game, player);
@@ -131,7 +132,7 @@ function handleAction(room, session, body) {
       setMode(game, player, phaseId, mode, customRoles);
       break;
     case 'set-discussion':
-      setDiscussion(game, player, phaseId, mode, seconds);
+      setDiscussion(game, player, phaseId, mode, seconds, untimed);
       break;
     case 'start':
       startGame(game, player, phaseId);
@@ -187,10 +188,23 @@ function handleAction(room, session, body) {
 function register(room, name) {
   const player = addPlayer(room.game, name);
   const token = randomBytes(32).toString('base64url');
-  const session = { token, player, streams: new Set(), graceTimer: null };
+  const session = { token, player, streams: new Set(), graceTimer: null, opened: false };
   room.sessions.set(token, session);
   holdSeat(room, session);
   return { code: room.game.code, token, state: viewFor(room.game, player) };
+}
+
+// Friends often return from another browser or phone, where the old token is missing.
+// An offline seat can be taken back by its nickname, which retires the old token.
+function reclaimSeat(room, name) {
+  const player = playerNamed(room.game, name);
+  const session = player && [...room.sessions.values()].find((entry) => entry.player === player);
+  if (!session?.opened || player.connected) return null;
+  room.sessions.delete(session.token);
+  session.token = randomBytes(32).toString('base64url');
+  room.sessions.set(session.token, session);
+  holdSeat(room, session);
+  return { code: room.game.code, token: session.token, state: viewFor(room.game, player) };
 }
 
 function stream(room, session, response) {
@@ -210,6 +224,7 @@ function stream(room, session, response) {
   }
   session.player.connected = true;
   session.player.away = false;
+  session.opened = true;
   chooseHost(room.game, room.game.phase === 'finished');
   publish(room);
 

@@ -3,11 +3,15 @@ import {
   DISCUSSION_MODES, DISCUSSION_SECONDS, MAX_PLAYERS, MIN_PLAYERS, MODES, NAME_LIMIT, PHASE_SECONDS, ROLES, ROOM_CODE,
   boardLimits, countRoles, customRoleError, discussionError, roleCounts,
 } from './rules.mjs';
+import { cueFor, playCue, unlockSound } from './sound.mjs';
 import qrcode from './vendor/qrcode.mjs';
 
 const $ = (id) => document.getElementById(id);
 const avatarColors = ['violet', 'teal', 'gold', 'rose'];
 const sessionKey = 'moonveil-seat';
+const lastSeatKey = 'moonveil-last-seat';
+const soundKey = 'moonveil-sound';
+const STREAM_SILENCE_MS = 40_000;
 const timeFormat = new Intl.DateTimeFormat('zh-Hant', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const actionText = {
   wolf: ['點選座位後確認襲擊，也可以選擇不襲擊。', '確認襲擊', '不襲擊'],
@@ -42,16 +46,32 @@ let chatPending = false;
 let entryPending = false;
 let animateFlip = false;
 let toastTimer;
+let soundOn = getStorage('localStorage', soundKey) !== 'off';
+let warningPhase = null;
+let lastByteAt = 0;
+let dropStream = () => {};
+let retryNow = () => {};
+let wakeLock = null;
 
 for (const element of document.querySelectorAll('[data-icon]')) element.innerHTML = icon(element.dataset.icon);
 $('role-cards').innerHTML = roleCards();
 
 const invitedCode = new URL(location.href).searchParams.get('room')?.trim().toUpperCase();
-const previous = storedSession();
+const previous = storedSession('sessionStorage', sessionKey);
 const lastName = getStorage('localStorage', 'moonveil-name');
 if (lastName) $('nickname').value = lastName;
 if (ROOM_CODE.test(invitedCode ?? '')) setEntryMode('join', invitedCode);
 if (previous && (!invitedCode || previous.code === invitedCode)) openRoom(previous);
+else updateRejoin();
+
+for (const type of ['pointerup', 'keydown']) document.addEventListener(type, unlockSound);
+document.addEventListener('visibilitychange', resumeConnection);
+window.addEventListener('online', resumeConnection);
+$('rejoin-button').addEventListener('click', () => {
+  const seat = storedSession('localStorage', lastSeatKey);
+  if (seat) openRoom(seat);
+  else updateRejoin();
+});
 
 $('entry-tabs').addEventListener('click', (event) => {
   const button = event.target.closest('[data-mode]');
@@ -116,6 +136,12 @@ document.addEventListener('click', (event) => {
     case 'skip':
       sendAction(activeMove, { targetId: null });
       break;
+    case 'toggle-sound':
+      soundOn = !soundOn;
+      saveStorage('localStorage', soundKey, soundOn ? 'on' : 'off');
+      if (soundOn) playCue('turn');
+      renderRoom();
+      break;
     case 'pick-board':
       showBoardPicker();
       break;
@@ -176,7 +202,10 @@ document.addEventListener('click', (event) => {
   }
 });
 
-setInterval(updateCountdown, 250);
+setInterval(() => {
+  updateCountdown();
+  if (connected && Date.now() - lastByteAt > STREAM_SILENCE_MS) dropStream();
+}, 250);
 
 function setEntryMode(next, code) {
   mode = next;
@@ -237,6 +266,8 @@ function openRoom(entry) {
   controller = new AbortController();
   session = { code: entry.code, token: entry.token };
   saveStorage('sessionStorage', sessionKey, JSON.stringify(session));
+  saveStorage('localStorage', lastSeatKey, JSON.stringify(session));
+  keepScreenOn();
   history.replaceState(null, '', inviteUrl(session.code));
   connected = false;
   room = null;
@@ -249,6 +280,40 @@ function openRoom(entry) {
   watchRoom(session, controller.signal);
 }
 
+// Phones freeze background pages, so check the stream as soon as the player looks again.
+function resumeConnection() {
+  if (document.visibilityState !== 'visible' || !session) return;
+  keepScreenOn();
+  if (connected && Date.now() - lastByteAt > 17_000) dropStream();
+  retryNow();
+}
+
+// Only available over HTTPS or localhost. Elsewhere the phone keeps its own sleep setting.
+async function keepScreenOn() {
+  if (!navigator.wakeLock || (wakeLock && !wakeLock.released)) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    if (!session) releaseScreen();
+  } catch {
+    // The game works without it.
+  }
+}
+
+function releaseScreen() {
+  wakeLock?.release().catch(() => {});
+  wakeLock = null;
+}
+
+function forgetSeat(token) {
+  if (storedSession('localStorage', lastSeatKey)?.token === token) saveStorage('localStorage', lastSeatKey, null);
+}
+
+function updateRejoin() {
+  const seat = storedSession('localStorage', lastSeatKey);
+  $('rejoin-button').hidden = !seat;
+  if (seat) $('rejoin-label').textContent = `回到上一局 ${seat.code}`;
+}
+
 function closeRoom(message = '') {
   const code = session?.code;
   controller?.abort();
@@ -259,7 +324,9 @@ function closeRoom(message = '') {
   saveStorage('sessionStorage', sessionKey, null);
   history.replaceState(null, '', '/');
   if ($('dialog').open) $('dialog').close();
+  releaseScreen();
   showScreen('landing');
+  updateRejoin();
   setEntryMode(message ? 'join' : 'create', message ? code : null);
   setEntryError(message);
 }
@@ -272,15 +339,22 @@ function showScreen(screen) {
 async function watchRoom(current, signal) {
   let backoff = 500;
   while (!signal.aborted) {
+    const attempt = new AbortController();
+    const abort = () => attempt.abort();
+    signal.addEventListener('abort', abort, { once: true });
+    dropStream = abort;
     try {
       const response = await fetch(`/api/rooms/${current.code}/stream`, {
         headers: { Authorization: `Bearer ${current.token}` },
         cache: 'no-store',
-        signal,
+        signal: attempt.signal,
       });
       if (response.status === 401 || response.status === 404) {
         const result = await response.json();
-        if (!signal.aborted) closeRoom(result.error);
+        if (!signal.aborted) {
+          forgetSeat(current.token);
+          closeRoom(result.error);
+        }
         return;
       }
       if (!response.ok || !response.body) throw new Error('無法讀取房間狀態');
@@ -291,6 +365,7 @@ async function watchRoom(current, signal) {
       while (!signal.aborted) {
         const { value, done } = await reader.read();
         if (done || signal.aborted) break;
+        lastByteAt = Date.now();
         buffer += decoder.decode(value, { stream: true });
         let boundary;
         while ((boundary = buffer.indexOf('\n\n')) !== -1) {
@@ -309,10 +384,14 @@ async function watchRoom(current, signal) {
     } catch {
       // A new stream will return a full snapshot after a network interruption.
     }
+    signal.removeEventListener('abort', abort);
     if (signal.aborted) return;
     connected = false;
     if (room) renderRoom();
-    await new Promise((resolve) => setTimeout(resolve, backoff));
+    await new Promise((resolve) => {
+      retryNow = resolve;
+      setTimeout(resolve, backoff);
+    });
     backoff = Math.min(5000, backoff * 2);
   }
 }
@@ -320,6 +399,8 @@ async function watchRoom(current, signal) {
 function applySnapshot(snapshot) {
   const enteringDeal = snapshot.phase === 'deal' && room?.dealId !== snapshot.dealId;
   if (enteringDeal) animateFlip = false;
+  const cue = cueFor(room, snapshot);
+  if (cue && soundOn) playCue(cue);
   if (snapshot.phase === 'deal' && room?.dealId === snapshot.dealId && !room.you.role && snapshot.you.role) animateFlip = true;
   if (!room || room.phase !== snapshot.phase || room.round !== snapshot.round
     || room.speech?.playerId !== snapshot.speech?.playerId || room.dealId !== snapshot.dealId) {
@@ -373,14 +454,20 @@ async function sendAction(type, additional = {}) {
   try {
     await post(`/api/rooms/${current.code}/action`, { type, phaseId, ...additional }, current.token);
     if (session === current) {
-      if (type === 'leave') closeRoom();
+      if (type === 'leave') {
+        forgetSeat(current.token);
+        closeRoom();
+      }
       if (form?.isConnected && $('dialog').open) $('dialog').close();
       if (['move', 'night-skill', 'potion'].includes(type) && room.phaseId === phaseId) targetDraft = undefined;
     }
   } catch (error) {
     if (session === current) {
       const feedback = form?.querySelector('[data-settings-error]');
-      if (type === 'leave' && [401, 404].includes(error.status)) closeRoom();
+      if (type === 'leave' && [401, 404].includes(error.status)) {
+        forgetSeat(current.token);
+        closeRoom();
+      }
       else if (feedback?.isConnected && $('dialog').open) {
         feedback.textContent = error.message;
         feedback.hidden = false;
@@ -441,6 +528,7 @@ function renderRoom() {
       <button class="button code-button" type="button" data-command="copy-code" data-focus="copy-code" aria-label="複製房間碼 ${room.code}" title="複製房間碼">${room.code}${icon('copy')}</button>
       ${command('invite', '邀請好友', 'link')}
       ${room.voteHistory.length ? command('view-votes', '投票紀錄', 'vote') : ''}
+      ${command('toggle-sound', soundOn ? '提示音：開' : '提示音：關', 'bell', soundOn ? '' : 'quiet')}
       ${pauseControl}
       ${command('ask-leave', '離開', 'leave', 'quiet', actionPending)}
     </div>
@@ -496,7 +584,8 @@ function phaseMarkup({ host, online, me, disabled, limits }) {
     const ready = online >= minimum && online <= maximum;
     const requirement = minimum === maximum ? `滿 ${minimum} 人開局` : `至少 ${minimum} 人開局`;
     const discussion = room.discussion;
-    const duration = discussion.mode === 'turns' ? `每人 ${discussion.seconds} 秒` : `${discussion.seconds} 秒`;
+    const timed = discussion.mode === 'turns' ? `每人 ${discussion.seconds} 秒` : `${discussion.seconds} 秒`;
+    const duration = discussion.untimed ? '發言不限時' : timed;
     return `${phaseHeading('users', 'violet', ready ? '可以開始了' : '等待玩家入座', '分享房間碼或邀請連結，讓好友在自己的裝置加入。')}
       <div class="lobby-settings">
         <div class="lobby-setting"><div><span>本局板子</span><strong>${MODES[room.mode].name}</strong></div>
@@ -516,7 +605,8 @@ function phaseMarkup({ host, online, me, disabled, limits }) {
       ${host ? command('rematch', '再開一局', 'refresh', 'primary', disabled) : '<small>等待房主開啟新一局</small>'}</div>`;
   }
 
-  const timer = `<span class="timer" role="timer" aria-label="階段剩餘時間">${icon('clock')}<span id="countdown">--:--</span></span>`;
+  const untimed = room.deadline === null && room.pausedRemainingMs === null;
+  const timer = `<span class="timer" role="timer" aria-label="階段剩餘時間">${icon('clock')}<span id="countdown">${untimed ? '不限時' : '--:--'}</span></span>`;
   const spectator = me && !me.alive ? '你已出局，可以觀看對局。' : '';
   const facedown = room.dealId !== null && !room.you.role ? '到「你的身分」翻牌後即可行動。' : '';
   if (room.phase === 'night') {
@@ -550,7 +640,8 @@ function phaseMarkup({ host, online, me, disabled, limits }) {
     return `${phaseHeading('message', 'gold', `第 ${room.round} 天 · 遺言`, subtitle, timer)}
       <p class="phase-detail">${html(room.note)}</p>
       ${speaking ? `<div class="phase-actions">${command('focus-chat', '前往廣場', 'message', 'primary', disabled)}
-        ${command('finish-last-words', '遺言完畢', 'check', '', disabled || chatPending)}</div>` : ''}`;
+        ${command('finish-last-words', '遺言完畢', 'check', '', disabled || chatPending)}</div>` : ''}
+      ${!speaking && host && untimed ? `<div class="phase-actions">${command('finish-last-words', '結束遺言', 'check', 'primary', disabled)}</div>` : ''}`;
   }
   const tieSpeech = room.phase === 'tie-speech';
   if (room.phase === 'discussion' || tieSpeech) {
@@ -560,12 +651,14 @@ function phaseMarkup({ host, online, me, disabled, limits }) {
     const title = tieSpeech ? '平票發言' : turn ? '輪流發言' : '討論';
     let subtitle = spectator || prompt;
     if (turn) subtitle = speaking ? '輪到你發言。講完後可以提前交棒。' : `輪到 ${html(playerById(turn.playerId)?.name)} 發言。`;
-    const progress = turn ? `第 ${turn.number} / ${turn.total} 位 · 時間到自動交棒` : '倒數結束後會自動開始投票';
+    let progress = untimed ? '由房主決定何時開始投票' : '倒數結束後會自動開始投票';
+    if (turn) progress = `第 ${turn.number} / ${turn.total} 位 · ${untimed ? '發言者或房主可換下一位' : '時間到自動交棒'}`;
     return `${phaseHeading(tieSpeech ? 'message' : 'sun', 'gold', `第 ${room.round} 天 · ${title}`, subtitle, timer)}
       <p class="phase-detail">${html(room.note)}</p>
       <div class="phase-bottom"><small>${progress}</small><div class="phase-actions">
       ${speaking && tieSpeech ? command('focus-chat', '前往廣場', 'message', '', disabled) : ''}
       ${speaking ? command('finish-speech', '發言完畢', 'check', 'primary', disabled || chatPending) : ''}
+      ${!speaking && host && turn && untimed ? command('finish-speech', '換下一位', 'arrow-right', 'primary', disabled) : ''}
       ${host && !tieSpeech ? command('begin-vote', turn ? '提前投票' : '開始投票', 'vote', turn ? '' : 'primary', disabled) : ''}</div></div>`;
   }
   const runoff = room.runoffCandidateIds !== null;
@@ -635,7 +728,8 @@ function showDiscussionPicker() {
     `<option value="${id}"${discussion.mode === id ? ' selected' : ''}>${entry.name}</option>`).join('');
   showDialog('白天討論設定', `<form id="discussion-form" class="settings-form" novalidate>
     <label class="field" for="discussion-mode"><span>討論方式</span><select id="discussion-mode">${options}</select></label>
-    <label class="field" for="discussion-seconds"><span id="discussion-time-label"></span>
+    <label class="check-field"><input id="discussion-untimed" type="checkbox"${discussion.untimed ? ' checked' : ''}><span>發言不限時（適合面對面玩）</span></label>
+    <label class="field" id="discussion-time" for="discussion-seconds"><span id="discussion-time-label"></span>
       <input id="discussion-seconds" type="number" inputmode="numeric" min="${minimum}" max="${maximum}" value="${discussion.seconds}" required></label>
     <p id="discussion-hint" class="discussion-hint"></p>
     <p id="discussion-validation" class="form-error" role="status" hidden></p>
@@ -656,7 +750,9 @@ function showDiscussionPicker() {
   });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!$('discussion-apply').disabled) sendAction('set-discussion', { mode: select.value, seconds: input.valueAsNumber });
+    if ($('discussion-apply').disabled) return;
+    const untimed = $('discussion-untimed').checked;
+    sendAction('set-discussion', { mode: select.value, seconds: untimed ? discussion.seconds : input.valueAsNumber, untimed });
   });
   updateDiscussionPicker();
 }
@@ -671,10 +767,16 @@ function updateDiscussionPicker() {
   const mode = $('discussion-mode').value;
   const turns = mode === 'turns';
   $('discussion-time-label').textContent = turns ? '每人發言時間（秒）' : '全體討論時間（秒）';
-  $('discussion-hint').textContent = turns
+  const untimed = $('discussion-untimed').checked;
+  $('discussion-time').hidden = untimed;
+  const timedHint = turns
     ? '依座位順序發言。時間到或按下「發言完畢」就會交棒。'
     : '所有存活玩家一起討論，倒數結束就會開始投票。';
-  const error = discussionError(mode, $('discussion-seconds').valueAsNumber);
+  const untimedHint = turns
+    ? '依座位順序發言，由發言者或房主換下一位。平票發言和遺言也不限時。'
+    : '所有存活玩家一起討論，由房主開始投票。平票發言和遺言也不限時。';
+  $('discussion-hint').textContent = untimed ? untimedHint : timedHint;
+  const error = untimed ? '' : discussionError(mode, $('discussion-seconds').valueAsNumber);
   if ($('discussion-validation').textContent !== error) $('discussion-validation').textContent = error;
   $('discussion-validation').hidden = !error;
   $('discussion-apply').disabled = Boolean(error) || !connected || actionPending;
@@ -941,6 +1043,12 @@ function updateCountdown() {
   const text = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   if (target.textContent !== text) target.textContent = text;
   target.parentElement.classList.toggle('urgent', !paused && seconds <= 10);
+  if (paused) return;
+  if (seconds > 10) warningPhase = room.phaseId;
+  else if (warningPhase === room.phaseId) {
+    warningPhase = null;
+    if (soundOn && connected) playCue('warning');
+  }
 }
 
 function showRules() {
@@ -950,7 +1058,7 @@ function showRules() {
       <li><strong>發牌 · ${PHASE_SECONDS.deal} 秒</strong>開局後翻開身分牌，再按「我準備好了」。全員準備好或倒數結束時進入第一夜，之後也可以到「你的身分」補翻。</li>
       <li><strong>夜晚 · ${PHASE_SECONDS.night} 秒</strong>狼隊點選座位就能同步暫選，確認襲擊後才計票。最高票是襲擊目標，並列時隨機選一位。沒有襲擊票時，狼隊不襲擊。預言家可查驗陣營。守衛可保護自己或其他人，同一人須隔夜才能再守。</li>
       <li><strong>女巫用藥 · ${PHASE_SECONDS.witch} 秒</strong>每局有一瓶解藥和一瓶毒藥，每晚可用一瓶。解藥能救狼隊當晚的襲擊目標，包含自己。毒藥能讓一位其他存活玩家出局。</li>
-      <li><strong>白天討論</strong>房主可在大廳調整討論方式和倒數。自由討論開放給所有存活玩家。輪流發言依座位順序進行，發言者可提前交棒，最後一位講完就進入投票。</li>
+      <li><strong>白天討論</strong>房主可在大廳調整討論方式和倒數。自由討論開放給所有存活玩家。輪流發言依座位順序進行，發言者可提前交棒，最後一位講完就進入投票。面對面玩時可勾選「發言不限時」，討論、平票發言和遺言都不倒數，由發言者或房主推進。</li>
       <li><strong>白天投票 · ${PHASE_SECONDS.vote} 秒</strong>最高票者出局。若最高票平手，候選人按座位各發言一次，接著只針對他們重投一輪。重投再平手或投票無有效票時無人出局。兩輪票型都可在「投票紀錄」查看。</li>
       <li><strong>平票發言</strong>自由討論局每人 ${PHASE_SECONDS['tie-speech']} 秒，輪流發言局使用房主設定的每人時間。候選人可按「發言完畢」提前交棒。</li>
       <li><strong>放逐遺言 · ${PHASE_SECONDS['last-words']} 秒</strong>被放逐的玩家可在村莊廣場留下遺言，並按「遺言完畢」提前結束。若是獵人，遺言結束後才進入反擊。</li>
@@ -1101,9 +1209,9 @@ function html(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => entities[character]);
 }
 
-function storedSession() {
+function storedSession(store, key) {
   try {
-    const entry = JSON.parse(getStorage('sessionStorage', sessionKey));
+    const entry = JSON.parse(getStorage(store, key));
     if (ROOM_CODE.test(entry?.code ?? '') && /^[\w-]{43}$/.test(entry.token ?? '')) return entry;
   } catch {
     // A new room can be joined when browser storage is unavailable.

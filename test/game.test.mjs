@@ -265,7 +265,7 @@ test('房主斷線時在線玩家可接手繼續，遺言玩家離席後才在�
 
 test('房主可在大廳設定自由討論時間，存活玩家皆可發言', () => {
   const { game, host, players } = makeRoom(4);
-  assert.deepEqual(viewFor(game, host).discussion, { mode: 'free', seconds: 90 });
+  assert.deepEqual(viewFor(game, host).discussion, { mode: 'free', seconds: 90, untimed: false });
   assert.throws(() => setDiscussion(game, players[1], game.phaseId, 'turns', 30), /只有房主/);
   assert.throws(() => setDiscussion(game, host, game.phaseId, 'unknown', 30), /請選擇/);
   assert.throws(() => setDiscussion(game, host, game.phaseId, 'turns', 181), /5–180/);
@@ -946,4 +946,45 @@ test('愚者首次免於放逐，之後不計入投票進度', () => {
   assert.equal(viewFor(game, host).voteHistory[1].ballots.length, 4);
   advancePhase(game);
   assert.equal(game.phase, 'night');
+});
+
+test('發言不限時由發言者或房主推進，離線的玩家仍保有發言機會', () => {
+  const { game, players, host } = makeRoom(6);
+  assert.throws(() => setDiscussion(game, host, game.phaseId, 'turns', 30, 'yes'), /是否限時/);
+  setDiscussion(game, host, game.phaseId, 'turns', 30, true);
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  assert.ok(game.deadline);
+  players[1].connected = false;
+  advancePhase(game);
+  assert.equal(game.phase, 'discussion');
+  assert.equal(game.deadline, null);
+  assert.throws(() => finishSpeech(game, players[2], game.phaseId), /其他玩家發言/);
+  finishSpeech(game, host, game.phaseId);
+  assert.equal(viewFor(game, host).speech.playerId, players[1].id);
+  finishSpeech(game, host, game.phaseId);
+  assert.equal(viewFor(game, host).speech.playerId, players[2].id);
+
+  beginVote(game, host, game.phaseId);
+  assert.ok(game.deadline);
+  const target = players.find((player) => player !== host && player.role === 'villager');
+  submitMove(game, players.find((player) => player !== target), game.phaseId, target.id);
+  advancePhase(game);
+  assert.equal(game.phase, 'last-words');
+  assert.equal(game.deadline, null);
+  const other = players.find((player) => player !== host && player !== target);
+  assert.throws(() => finishLastWords(game, other, game.phaseId), /只有被放逐/);
+  finishLastWords(game, host, game.phaseId);
+  assert.notEqual(game.phase, 'last-words');
+});
+
+test('限時局的房主不能替其他人結束發言', () => {
+  const { game, host, players } = makeRoom(4);
+  setDiscussion(game, host, game.phaseId, 'turns', 30);
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  advancePhase(game);
+  finishSpeech(game, host, game.phaseId);
+  assert.equal(viewFor(game, host).speech.playerId, players[1].id);
+  assert.throws(() => finishSpeech(game, host, game.phaseId), /其他玩家發言/);
 });

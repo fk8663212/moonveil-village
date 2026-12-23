@@ -103,3 +103,26 @@ test('對局中房主短暫斷線保留身分，離線滿 15 秒才移交', asyn
   await until(() => !hostOnline());
   await until(() => guest.state().hostId !== hostId, 17_000);
 });
+
+test('對局中可用原暱稱取回離線座位，在線座位和舊憑證不能使用', async () => {
+  const host = await post('/api/rooms', { name: '房主' });
+  const seats = [host];
+  for (const name of ['Amy', '丙', '丁']) seats.push(await post(`/api/rooms/${host.code}/join`, { name }));
+  const join = (name) => post(`/api/rooms/${host.code}/join`, { name });
+  await assert.rejects(join('Amy'), /已有人使用/);
+
+  const streams = [];
+  for (const seat of seats) streams.push(await connect(seat));
+  await until(() => streams[0].text.includes('data: ') && streams[0].state().players.every(({ connected }) => connected));
+  await post(`/api/rooms/${host.code}/action`, { type: 'start', phaseId: streams[0].state().phaseId }, host.token);
+  await assert.rejects(join('Amy'), /仍在線/);
+  await assert.rejects(join('陌生人'), /已經開局/);
+
+  streams[1].close();
+  await until(() => !streams[0].state().players[1].connected);
+  const back = await join('amy');
+  assert.equal(back.state.you.id, seats[1].state.you.id);
+  await connect(back);
+  await until(() => streams[0].state().players[1].connected);
+  await assert.rejects(post(`/api/rooms/${host.code}/action`, { type: 'pause' }, seats[1].token), /座位已失效/);
+});

@@ -33,7 +33,7 @@ export function createGame(code) {
     hostId: null,
     mode: 'basic',
     customRoles: null,
-    discussion: { mode: 'free', seconds: DISCUSSION_MODES.free.defaultSeconds },
+    discussion: { mode: 'free', seconds: DISCUSSION_MODES.free.defaultSeconds, untimed: false },
     speech: null,
     phase: 'lobby',
     phaseId: 0,
@@ -60,12 +60,25 @@ export function createGame(code) {
   };
 }
 
+function cleanName(input) {
+  return typeof input === 'string' ? input.trim().normalize('NFC') : '';
+}
+
+export function playerNamed(game, input) {
+  const name = cleanName(input).toLowerCase();
+  return game.players.find((player) => !player.left && player.name.toLowerCase() === name);
+}
+
 export function addPlayer(game, input) {
-  if (game.phase !== 'lobby') throw new GameError('這個房間已經開局，請等下一局。');
+  if (game.phase !== 'lobby') {
+    throw new GameError(playerNamed(game, input)
+      ? '這個座位目前仍在線。請先關閉原本的遊戲分頁，稍後再試。'
+      : '這個房間已經開局。要回到原本的座位，請輸入開局時的暱稱。');
+  }
   const { maximum } = boardLimits(game.mode, game.customRoles);
   if (game.players.length >= maximum) throw new GameError(`這副板子的 ${maximum} 個座位已滿。`);
 
-  const name = typeof input === 'string' ? input.trim().normalize('NFC') : '';
+  const name = cleanName(input);
   if (!name || [...name].length > NAME_LIMIT || /[\p{Cc}\u2028\u2029]/u.test(name)) {
     throw new GameError(`請輸入 1–${NAME_LIMIT} 字的暱稱。`, 400);
   }
@@ -151,14 +164,16 @@ export function setMode(game, player, phaseId, mode, customRoles) {
   log(game, mode === 'custom' ? '房主套用了自訂角色配置。' : `房主切換為${name}。`, 'join');
 }
 
-export function setDiscussion(game, player, phaseId, mode, seconds) {
+export function setDiscussion(game, player, phaseId, mode, seconds, untimed = false) {
   requireHost(game, player);
   requirePhase(game, 'lobby', phaseId);
   const error = discussionError(mode, seconds);
   if (error) throw new GameError(error, 400);
-  if (game.discussion.mode === mode && game.discussion.seconds === seconds) return;
-  game.discussion = { mode, seconds };
-  const duration = mode === 'turns' ? `每人 ${seconds} 秒` : `${seconds} 秒`;
+  if (typeof untimed !== 'boolean') throw new GameError('請選擇是否限時。', 400);
+  const current = game.discussion;
+  if (current.mode === mode && current.seconds === seconds && current.untimed === untimed) return;
+  game.discussion = { mode, seconds, untimed };
+  const duration = untimed ? '發言不限時' : mode === 'turns' ? `每人 ${seconds} 秒` : `${seconds} 秒`;
   log(game, `房主設定白天為${DISCUSSION_MODES[mode].name}，${duration}。`, 'join');
 }
 
@@ -240,13 +255,15 @@ export function beginVote(game, player, phaseId) {
 
 export function finishSpeech(game, player, phaseId) {
   requirePhase(game, game.runoffCandidateIds ? 'tie-speech' : 'discussion', phaseId);
-  if (currentSpeakerId(game) !== player.id || !living(player)) throw new GameError('目前輪到其他玩家發言。');
+  const speakerId = currentSpeakerId(game);
+  const ownTurn = speakerId === player.id && living(player);
+  if (!speakerId || (!ownTurn && !canEndUntimedSpeech(game, player))) throw new GameError('目前輪到其他玩家發言。');
   nextSpeaker(game);
 }
 
 export function finishLastWords(game, player, phaseId) {
   requirePhase(game, 'last-words', phaseId);
-  if (game.lastWordsPlayerId !== player.id || player.left) throw new GameError('只有被放逐的玩家能結束遺言。');
+  if ((game.lastWordsPlayerId !== player.id || player.left) && !canEndUntimedSpeech(game, player)) throw new GameError('只有被放逐的玩家能結束遺言。');
   resolveLastWords(game);
 }
 
@@ -566,13 +583,17 @@ function advanceIfReady(game) {
     && nightActors.every(({ id }) => game.nightSkillMoves.has(id))) advancePhase(game);
 }
 
+function canEndUntimedSpeech(game, player) {
+  return game.discussion.untimed && game.hostId === player.id;
+}
+
 function currentSpeakerId(game) {
   return game.speech?.order[game.speech.index] ?? null;
 }
 
 function beginDiscussion(game) {
   if (game.discussion.mode === 'free') {
-    enterPhase(game, 'discussion', game.discussion.seconds);
+    enterPhase(game, 'discussion', game.discussion.untimed ? null : game.discussion.seconds);
     return;
   }
   startSpeechTurns(game, game.players.filter(living).map(({ id }) => id));
@@ -586,10 +607,13 @@ function startSpeechTurns(game, order) {
 function nextSpeaker(game) {
   const { order } = game.speech;
   const phase = game.runoffCandidateIds ? 'tie-speech' : 'discussion';
-  const duration = game.discussion.mode === 'turns' ? game.discussion.seconds : PHASE_SECONDS[phase];
+  const { mode, seconds, untimed } = game.discussion;
+  const timed = mode === 'turns' ? seconds : PHASE_SECONDS[phase];
+  const duration = untimed ? null : timed;
   for (let index = game.speech.index + 1; index < order.length; index++) {
     const speaker = game.players.find(({ id }) => id === order[index]);
-    if (!speaker?.connected || !living(speaker)) continue;
+    // Untimed games are played face to face, so a sleeping phone must not cost its owner a turn.
+    if (!speaker || !living(speaker) || (!speaker.connected && !untimed)) continue;
     game.speech.index = index;
     enterPhase(game, phase, duration);
     return;
@@ -698,7 +722,7 @@ function resolveVote(game) {
     startSpeechTurns(game, game.runoffCandidateIds);
   } else if (target && !spared) {
     game.lastWordsPlayerId = target.id;
-    enterPhase(game, 'last-words');
+    enterPhase(game, 'last-words', game.discussion.untimed ? null : PHASE_SECONDS['last-words']);
   } else {
     continueGame(game, 'night');
   }

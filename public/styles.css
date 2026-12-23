@@ -193,6 +193,7 @@ input::placeholder { color: #9799ae; opacity: 1; }
 .button:disabled { opacity: .56; box-shadow: none; }
 .icon-button { width: 42px; padding-inline: 0; }
 #enter-button { min-height: 46px; margin-top: 2px; }
+.rejoin { width: 100%; margin-top: 12px; }
 .entry-note { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 21px; font-size: 12px; color: var(--muted); }
 .entry-note svg { width: 15px; height: 15px; color: #bda9e9; }
 
@@ -444,6 +445,8 @@ input::placeholder { color: #9799ae; opacity: 1; }
 .settings-form { display: grid; gap: 13px; }
 .settings-form select, .settings-form input { border: 1px solid #45415b; border-radius: 8px; background: var(--field); color: var(--ink); font: inherit; }
 .settings-form .field input, .settings-form select { width: 100%; min-height: 44px; padding: 8px 11px; font-size: 16px; }
+.check-field { display: flex; align-items: center; gap: 9px; min-height: 44px; font-size: 14px; font-weight: 600; }
+.check-field input { width: 20px; height: 20px; accent-color: #aa91f2; }
 .discussion-hint { font-size: 13px; }
 .board-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .board-fields p { grid-column: 1 / -1; font-size: 12px; }
