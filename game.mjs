@@ -78,6 +78,7 @@ export function addPlayer(game, input) {
     seat: game.nextSeat++,
     name,
     connected: false,
+    away: false,
     left: false,
     alive: true,
     role: null,
@@ -96,7 +97,7 @@ export function addPlayer(game, input) {
 
 export function chooseHost(game, preferOnline = false) {
   const current = game.players.find((player) => player.id === game.hostId && !player.left);
-  if (current?.connected || (current && !preferOnline && game.pausedRemainingMs === null)) return;
+  if (current?.connected || (current && !current.away && !preferOnline && game.pausedRemainingMs === null)) return;
   const next = game.players.find((player) => player.connected && !player.left)
     ?? game.players.find((player) => !player.left);
   game.hostId = next?.id ?? null;

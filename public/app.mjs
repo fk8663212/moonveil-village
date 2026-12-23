@@ -296,6 +296,10 @@ async function watchRoom(current, signal) {
         while ((boundary = buffer.indexOf('\n\n')) !== -1) {
           const frame = buffer.slice(0, boundary);
           buffer = buffer.slice(boundary + 2);
+          if (frame.startsWith('event: replaced')) {
+            closeRoom('你的座位已在其他分頁開啟，這個分頁已中斷連線。');
+            return;
+          }
           if (!frame.startsWith('data: ')) continue;
           connected = true;
           backoff = 500;

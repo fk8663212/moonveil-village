@@ -12,6 +12,8 @@ const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_LIMIT = 200;
 const ROOM_IDLE_MS = 2 * 60 * 60 * 1000;
 const SEAT_GRACE_MS = 90 * 1000;
+const HOST_GRACE_MS = 15 * 1000;
+const STREAM_LIMIT = 3;
 const rooms = new Map();
 
 const files = await Promise.all([
@@ -36,6 +38,7 @@ const server = createServer(async (request, response) => {
   response.setHeader('Referrer-Policy', 'no-referrer');
   response.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   try {
+    if (!URL.canParse(request.url, 'http://localhost')) throw new GameError('網址格式不正確。', 400);
     const { pathname } = new URL(request.url, 'http://localhost');
     const file = staticFiles.get(pathname);
     if (file && (request.method === 'GET' || request.method === 'HEAD')) {
@@ -191,7 +194,6 @@ function register(room, name) {
 }
 
 function stream(room, session, response) {
-  if (session.streams.size >= 3) throw new GameError('此座位的連線已滿，請關閉其他遊戲分頁。', 429);
   clearTimeout(session.graceTimer);
   response.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -200,7 +202,14 @@ function stream(room, session, response) {
   });
   response.write(': connected\n\n');
   session.streams.add(response);
+  // Dropped mobile connections can look open for minutes, so a new one replaces the oldest.
+  if (session.streams.size > STREAM_LIMIT) {
+    const [oldest] = session.streams;
+    session.streams.delete(oldest);
+    oldest.end('event: replaced\ndata: {}\n\n');
+  }
   session.player.connected = true;
+  session.player.away = false;
   chooseHost(room.game, room.game.phase === 'finished');
   publish(room);
 
@@ -217,12 +226,18 @@ function stream(room, session, response) {
 function holdSeat(room, session) {
   clearTimeout(session.graceTimer);
   session.graceTimer = setTimeout(() => {
-    if (session.player.connected || room.game.phase !== 'lobby') return;
+    if (session.player.connected) return;
+    if (room.game.phase !== 'lobby') {
+      session.player.away = true;
+      chooseHost(room.game);
+      publish(room, false);
+      return;
+    }
     dropSession(room, session);
     removePlayer(room.game, session.player);
     if (room.sessions.size === 0) closeRoom(room);
     else publish(room);
-  }, SEAT_GRACE_MS);
+  }, room.game.phase === 'lobby' ? SEAT_GRACE_MS : HOST_GRACE_MS);
   session.graceTimer.unref();
 }
 

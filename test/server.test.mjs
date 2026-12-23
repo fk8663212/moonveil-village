@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { request } from 'node:http';
+import { after, before, test } from 'node:test';
+
+let server;
+let base;
+const controller = new AbortController();
+
+before(async () => {
+  server = spawn(process.execPath, ['server.mjs'], {
+    cwd: new URL('..', import.meta.url),
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0' },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const [line] = await once(server.stdout, 'data');
+  base = String(line).match(/http:\S+/)[0];
+});
+
+after(() => {
+  controller.abort();
+  server.kill();
+});
+
+async function post(path, body, token) {
+  const response = await fetch(base + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json();
+  assert.ok(response.ok, result.error);
+  return result;
+}
+
+async function connect({ code, token }) {
+  const own = new AbortController();
+  const response = await fetch(`${base}/api/rooms/${code}/stream`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.any([own.signal, controller.signal]),
+  });
+  assert.equal(response.status, 200);
+  const stream = { text: '', ended: false, close: () => own.abort() };
+  stream.state = () => JSON.parse(stream.text.split('\n\n').findLast((frame) => frame.startsWith('data: ')).slice(6));
+  (async () => {
+    try {
+      for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) stream.text += chunk;
+    } catch {
+      // The test closed this connection.
+    }
+    stream.ended = true;
+  })();
+  return stream;
+}
+
+async function until(check, timeout = 3000) {
+  const limit = Date.now() + timeout;
+  while (!check()) {
+    assert.ok(Date.now() < limit, `等不到：${check}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+test('無法解析的網址回傳 400', async () => {
+  const outgoing = request(base, { path: '//' }).end();
+  const [response] = await once(outgoing, 'response');
+  response.resume();
+  assert.equal(response.statusCode, 400);
+});
+
+test('座位連線滿額時由新連線取代最舊的連線，座位保持在線', async () => {
+  const seat = await post('/api/rooms', { name: '甲' });
+  const streams = [];
+  for (let index = 0; index < 4; index++) streams.push(await connect(seat));
+  await until(() => streams[0].ended);
+  assert.match(streams[0].text, /event: replaced/);
+  await until(() => streams[3].text.includes('data: '));
+  assert.deepEqual(streams.slice(1).map(({ ended }) => ended), [false, false, false]);
+  assert.equal(streams[3].state().players[0].connected, true);
+});
+
+test('對局中房主短暫斷線保留身分，離線滿 15 秒才移交', async () => {
+  const host = await post('/api/rooms', { name: '房主' });
+  const seats = [host];
+  for (const name of ['乙', '丙', '丁']) seats.push(await post(`/api/rooms/${host.code}/join`, { name }));
+  const streams = [];
+  for (const seat of seats) streams.push(await connect(seat));
+  const guest = streams[1];
+  await until(() => guest.text.includes('data: ') && guest.state().players.every(({ connected }) => connected));
+  const hostId = host.state.you.id;
+  const hostOnline = () => guest.state().players.find(({ id }) => id === hostId).connected;
+  await post(`/api/rooms/${host.code}/action`, { type: 'start', phaseId: guest.state().phaseId }, host.token);
+
+  streams[0].close();
+  await until(() => !hostOnline());
+  assert.equal(guest.state().hostId, hostId);
+  const returned = await connect(host);
+  await until(hostOnline);
+  assert.equal(guest.state().hostId, hostId);
+
+  returned.close();
+  await until(() => !hostOnline());
+  await until(() => guest.state().hostId !== hostId, 17_000);
+});
