@@ -83,7 +83,62 @@ test('投票結算才公開逐人票型，最後一名狼人在遺言結束後�
   assert.deepEqual(viewFor(game, missed).voteHistory, []);
 });
 
-test('平手與無有效票的票型保留在不同天，直接進入下一夜', () => {
+test('並列最高票玩家各發言一次，重投只接受候選人並獨立公開票型', () => {
+  const { game, host, players } = makeRoom(5);
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  advancePhase(game);
+  beginVote(game, host, game.phaseId);
+  const firstVote = game.phaseId;
+  const [observer, first, other, second, supporter] = players;
+  const before = Date.now();
+  for (const [voter, target] of [[observer, first], [first, second], [other, first], [second, other], [supporter, second]]) {
+    submitMove(game, voter, firstVote, target.id);
+  }
+
+  assert.equal(game.phase, 'tie-speech');
+  assert.deepEqual(viewFor(game, observer).runoffCandidateIds, [first.id, second.id]);
+  assert.deepEqual(viewFor(game, observer).speech, { playerId: first.id, number: 1, total: 2 });
+  assert.ok(game.deadline >= before + 30_000 && game.deadline <= Date.now() + 30_000);
+  assert.equal(viewFor(game, observer).voteHistory[0].runoff, false);
+  assert.equal(viewFor(game, observer).voteHistory[0].ballots.length, 5);
+  const firstSpeech = game.phaseId;
+  assert.throws(() => beginVote(game, host, firstSpeech), /目前階段/);
+  assert.throws(() => finishSpeech(game, second, firstSpeech), /其他玩家發言/);
+  assert.throws(() => postMessage(game, observer, 'village', '插話', firstSpeech), /無法在此頻道/);
+  postMessage(game, first, 'village', '第一位候選人發言', firstSpeech);
+  assert.equal(viewFor(game, observer).messages.at(-1).message, '第一位候選人發言');
+  finishSpeech(game, first, firstSpeech);
+  assert.equal(viewFor(game, observer).speech.playerId, second.id);
+  assert.throws(() => postMessage(game, first, 'village', '再次發言', game.phaseId), /無法在此頻道/);
+  assert.equal(viewFor(game, second).you.channel, 'village');
+  advancePhase(game);
+
+  assert.equal(game.phase, 'vote');
+  assert.equal(viewFor(game, observer).speech, null);
+  assert.equal(viewFor(game, observer).voteCount, 0);
+  assert.deepEqual(viewFor(game, observer).you.action.targets, [first.id, second.id]);
+  assert.deepEqual(viewFor(game, first).you.action.targets, [second.id]);
+  const runoffVote = game.phaseId;
+  assert.throws(() => submitMove(game, observer, firstVote, first.id), /階段已切換/);
+  assert.throws(() => submitMove(game, observer, runoffVote, other.id), /可指定的玩家/);
+  submitMove(game, observer, runoffVote, second.id);
+  assert.equal(viewFor(game, other).voteHistory.length, 1);
+  for (const player of [first, other, second, supporter]) {
+    submitMove(game, player, runoffVote, player === first ? second.id : null);
+  }
+
+  assert.equal(game.phase, 'last-words');
+  assert.equal(game.lastWordsPlayerId, second.id);
+  assert.equal(game.runoffCandidateIds, null);
+  const results = viewFor(game, observer).voteHistory;
+  assert.deepEqual(results.map(({ round, runoff }) => [round, runoff]), [[1, false], [1, true]]);
+  assert.equal(results[0].ballots[0].targetId, first.id);
+  assert.equal(results[1].ballots[0].targetId, second.id);
+  assert.equal(results[1].outcome, `${second.name} 以 2 票出局。`);
+});
+
+test('重投再平手和無有效票都無人出局，公開票型保留在各輪', () => {
   const { game, host, players } = makeRoom(4);
   startGame(game, host, game.phaseId);
   finishDeal(game);
@@ -92,19 +147,54 @@ test('平手與無有效票的票型保留在不同天，直接進入下一夜',
   submitMove(game, players[0], game.phaseId, players[1].id);
   submitMove(game, players[1], game.phaseId, players[0].id);
   advancePhase(game);
+  assert.equal(game.phase, 'tie-speech');
+  advancePhase(game);
+  advancePhase(game);
+  assert.equal(game.phase, 'vote');
+  submitMove(game, players[0], game.phaseId, players[1].id);
+  submitMove(game, players[1], game.phaseId, players[0].id);
+  advancePhase(game);
   assert.equal(game.phase, 'night');
   assert.equal(game.lastWordsPlayerId, null);
-  assert.match(viewFor(game, host).voteHistory[0].outcome, /平手/);
+  assert.match(viewFor(game, host).voteHistory[1].outcome, /重投最高票仍平手，無人出局/);
 
   advancePhase(game);
   beginVote(game, host, game.phaseId);
-  assert.equal(viewFor(game, host).voteHistory.length, 1);
+  assert.equal(viewFor(game, host).voteHistory.length, 2);
+  assert.equal(viewFor(game, host).runoffCandidateIds, null);
+  assert.deepEqual(viewFor(game, host).you.action.targets, players.slice(1).map(({ id }) => id));
   advancePhase(game);
   const results = viewFor(game, host).voteHistory;
-  assert.deepEqual(results.map(({ round }) => round), [1, 2]);
-  assert.match(results[1].outcome, /無有效票/);
+  assert.deepEqual(results.map(({ round, runoff }) => [round, runoff]), [[1, false], [1, true], [2, false]]);
+  assert.match(results[2].outcome, /無有效票/);
   assert.equal(game.phase, 'night');
   assert.ok(players.every(({ alive }) => alive));
+});
+
+test('平票發言採用房主每人時間，暫停時的候選人離席在繼續後才交棒', () => {
+  const { game, host, players } = makeRoom(5);
+  setDiscussion(game, host, game.phaseId, 'turns', 17);
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  advancePhase(game);
+  beginVote(game, host, game.phaseId);
+  const [first, second, observer] = players.filter(({ role }) => role !== 'wolf');
+  submitMove(game, first, game.phaseId, second.id);
+  submitMove(game, second, game.phaseId, first.id);
+  advancePhase(game);
+  assert.equal(viewFor(game, observer).speech.playerId, first.id);
+  setPaused(game, host, game.phaseId, true);
+  removePlayer(game, first);
+  assert.equal(game.phase, 'tie-speech');
+  assert.equal(viewFor(game, observer).speech.playerId, first.id);
+  const currentHost = players.find(({ id }) => id === game.hostId);
+  const before = Date.now();
+  setPaused(game, currentHost, game.phaseId, false);
+  assert.equal(viewFor(game, observer).speech.playerId, second.id);
+  assert.ok(game.deadline >= before + 17_000 && game.deadline <= Date.now() + 17_000);
+  finishSpeech(game, second, game.phaseId);
+  assert.equal(game.phase, 'vote');
+  assert.deepEqual(viewFor(game, observer).you.action.targets, [second.id]);
 });
 
 test('房主可凍結倒數、投票及聊天，繼續後保留已投選擇和剩餘時間', ({ mock }) => {

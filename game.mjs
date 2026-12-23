@@ -11,6 +11,7 @@ const CHANNELS = {
   witch: null,
   discussion: 'village',
   vote: 'village',
+  'tie-speech': 'village',
   'last-words': 'village',
   hunter: null,
   finished: 'village',
@@ -46,6 +47,7 @@ export function createGame(code) {
     witchTurn: null,
     hunterTurn: null,
     lastWordsPlayerId: null,
+    runoffCandidateIds: null,
     voteHistory: [],
     history: [],
     messages: [],
@@ -227,7 +229,7 @@ export function beginVote(game, player, phaseId) {
 }
 
 export function finishSpeech(game, player, phaseId) {
-  requirePhase(game, 'discussion', phaseId);
+  requirePhase(game, game.runoffCandidateIds ? 'tie-speech' : 'discussion', phaseId);
   if (currentSpeakerId(game) !== player.id || !living(player)) throw new GameError('目前輪到其他玩家發言。');
   nextSpeaker(game);
 }
@@ -326,9 +328,10 @@ export function advancePhase(game) {
     resolveNight(game);
   } else if (game.phase === 'witch') {
     resolveWitch(game);
+  } else if (game.speech) {
+    nextSpeaker(game);
   } else if (game.phase === 'discussion') {
-    if (game.speech) nextSpeaker(game);
-    else openVoting(game);
+    openVoting(game);
   } else if (game.phase === 'vote') {
     resolveVote(game);
   } else if (game.phase === 'last-words') {
@@ -366,6 +369,7 @@ export function viewFor(game, player) {
     messages: game.messages.filter(({ channel }) => channel === 'village' || role === 'wolf'),
     voteCount: game.phase === 'vote' ? game.moves.size : null,
     voterCount: game.phase === 'vote' ? game.players.filter((member) => actionKind(game, member) === 'vote').length : null,
+    runoffCandidateIds: game.runoffCandidateIds,
     voteHistory: game.voteHistory,
     lastWordsPlayerId: game.lastWordsPlayerId,
     players: game.players.map(({ id, seat, name, connected, alive, left, role, publicRole }) => ({
@@ -406,7 +410,8 @@ function enterPhase(game, phase, duration = PHASE_SECONDS[phase]) {
   game.phase = phase;
   game.phaseId++;
   game.moves.clear();
-  if (phase !== 'discussion') game.speech = null;
+  if (phase !== 'discussion' && phase !== 'tie-speech') game.speech = null;
+  if (phase !== 'vote' && phase !== 'tie-speech') game.runoffCandidateIds = null;
   if (phase !== 'witch') game.witchTurn = null;
   if (phase !== 'hunter') game.hunterTurn = null;
   if (phase !== 'last-words') game.lastWordsPlayerId = null;
@@ -462,6 +467,9 @@ function eligibleTargets(game, player, kind) {
   const alive = game.players.filter(living);
   if (kind === 'wolf') return alive.filter((target) => target.role !== 'wolf');
   if (kind === 'guard') return alive.filter((target) => target.id !== player.lastProtected);
+  if (kind === 'vote' && game.runoffCandidateIds) {
+    return alive.filter(({ id }) => id !== player.id && game.runoffCandidateIds.includes(id));
+  }
   return alive.filter((target) => target.id !== player.id);
 }
 
@@ -512,17 +520,23 @@ function beginDiscussion(game) {
     enterPhase(game, 'discussion', game.discussion.seconds);
     return;
   }
-  game.speech = { order: game.players.filter(living).map(({ id }) => id), index: -1 };
+  startSpeechTurns(game, game.players.filter(living).map(({ id }) => id));
+}
+
+function startSpeechTurns(game, order) {
+  game.speech = { order, index: -1 };
   nextSpeaker(game);
 }
 
 function nextSpeaker(game) {
   const { order } = game.speech;
+  const phase = game.runoffCandidateIds ? 'tie-speech' : 'discussion';
+  const duration = game.discussion.mode === 'turns' ? game.discussion.seconds : PHASE_SECONDS[phase];
   for (let index = game.speech.index + 1; index < order.length; index++) {
     const speaker = game.players.find(({ id }) => id === order[index]);
     if (!speaker?.connected || !living(speaker)) continue;
     game.speech.index = index;
-    enterPhase(game, 'discussion', game.discussion.seconds);
+    enterPhase(game, phase, duration);
     return;
   }
   openVoting(game);
@@ -530,7 +544,7 @@ function nextSpeaker(game) {
 
 function openVoting(game) {
   enterPhase(game, 'vote');
-  log(game, `第 ${game.round} 天開始投票。`, 'vote');
+  log(game, `第 ${game.round} 天開始${game.runoffCandidateIds ? '重投' : '投票'}。`, 'vote');
 }
 
 function tally(targets) {
@@ -594,24 +608,30 @@ function resolveVote(game) {
     submitted: game.moves.has(id),
   }));
   const { leaders, count } = tally(ballots.map(({ targetId }) => targetId));
+  const runoff = game.runoffCandidateIds !== null;
+  const needsRunoff = !runoff && leaders.length > 1;
   const target = leaders.length === 1 ? game.players.find(({ id }) => id === leaders[0]) : null;
   const spared = target?.role === 'fool' && !target.publicRole;
-  if (spared) {
+  if (needsRunoff) {
+    game.note = `最高票平手（${count} 票），並列玩家發言後重投。`;
+  } else if (spared) {
     target.publicRole = true;
     game.note = `${target.name} 亮出愚者牌並免於放逐，往後只保留發言權。`;
   } else if (target) {
     target.alive = false;
     game.note = `${target.name} 以 ${count} 票出局。`;
   } else {
-    game.note = leaders.length > 1 ? '最高票平手，本輪無人出局。' : '本輪無有效票，無人出局。';
+    game.note = leaders.length > 1 ? '重投最高票仍平手，無人出局。' : '本輪無有效票，無人出局。';
   }
-  game.voteHistory.push({ round: game.round, ballots, outcome: game.note });
-  if (target && !spared) {
-    log(game, game.note, 'out');
+  game.voteHistory.push({ round: game.round, runoff, ballots, outcome: game.note });
+  log(game, game.note, target && !spared ? 'out' : 'vote');
+  if (needsRunoff) {
+    game.runoffCandidateIds = game.players.filter(({ id }) => leaders.includes(id)).map(({ id }) => id);
+    startSpeechTurns(game, game.runoffCandidateIds);
+  } else if (target && !spared) {
     game.lastWordsPlayerId = target.id;
     enterPhase(game, 'last-words');
   } else {
-    log(game, game.note, 'vote');
     continueGame(game, 'night');
   }
 }

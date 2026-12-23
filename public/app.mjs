@@ -14,6 +14,7 @@ const actionText = {
   seer: ['選擇一位其他玩家查驗。', '確認查驗', '跳過'],
   guard: ['選擇一位玩家保護。可保護自己，同一人須隔夜才能再守。', '確認保護', '跳過'],
   vote: ['選擇一位其他玩家投票放逐。', '確認投票', '棄票'],
+  runoff: ['從平票候選人中選一位，或選擇棄票。', '確認重投', '棄票'],
   hunter: ['選擇一位存活玩家一起出局，或放棄反擊。', '確認反擊', '放棄反擊'],
   knight: ['你可以在討論時選擇一位玩家決鬥。本局限一次。', '確認決鬥'],
 };
@@ -307,7 +308,8 @@ function applySnapshot(snapshot) {
   if (!room || room.phase !== snapshot.phase || room.round !== snapshot.round
     || room.speech?.playerId !== snapshot.speech?.playerId || room.dealId !== snapshot.dealId) {
     targetDraft = undefined;
-    if (activeChannel !== 'history' || snapshot.lastWordsPlayerId === snapshot.you.id) {
+    const speaking = snapshot.speech?.playerId === snapshot.you.id || snapshot.lastWordsPlayerId === snapshot.you.id;
+    if (activeChannel !== 'history' || speaking) {
       setChannel(snapshot.phase === 'night' && snapshot.you.role === 'wolf' ? 'wolf' : 'village');
     }
   }
@@ -380,8 +382,7 @@ async function sendChat(event) {
   const channel = activeChannel;
   const phaseId = room.phaseId;
   chatPending = true;
-  if (room.lastWordsPlayerId === room.you.id) renderRoom();
-  else renderChat();
+  renderRoom();
   try {
     await post(`/api/rooms/${current.code}/action`, { type: 'message', channel, message, phaseId }, current.token);
     if (session === current && channel === activeChannel && input.value === draft) input.value = '';
@@ -390,8 +391,7 @@ async function sendChat(event) {
     if (session === current) toast(error.message, true);
   } finally {
     chatPending = false;
-    if (room && room.lastWordsPlayerId === room.you.id) renderRoom();
-    else if (room) renderChat();
+    if (room) renderRoom();
   }
 }
 
@@ -403,7 +403,8 @@ function renderRoom() {
   const limits = boardLimits(room.mode, room.customRoles);
   const titles = {
     lobby: '村莊大廳', deal: '發放身分牌', night: '夜幕降臨', witch: '夜幕降臨', discussion: '天亮了',
-    vote: '村民表決', 'last-words': '放逐遺言', hunter: '出局結算', finished: '對局結束',
+    vote: room.runoffCandidateIds ? '平票重投' : '村民表決', 'tie-speech': '平票發言',
+    'last-words': '放逐遺言', hunter: '出局結算', finished: '對局結束',
   };
   const paused = room.pausedRemainingMs !== null;
   const busy = !connected || actionPending;
@@ -436,7 +437,7 @@ function renderRoom() {
   }
 
   const phaseCard = $('phase-card');
-  phaseCard.classList.toggle('daylight', ['discussion', 'vote', 'last-words'].includes(room.phase));
+  phaseCard.classList.toggle('daylight', ['discussion', 'vote', 'tie-speech', 'last-words'].includes(room.phase));
   patch(phaseCard, phaseMarkup({ host, online, me, disabled, limits }));
   patch($('seats-card'), seatsMarkup({ online, alive, disabled, limits }));
   patch($('identity-card'), identityMarkup(disabled));
@@ -528,30 +529,35 @@ function phaseMarkup({ host, online, me, disabled, limits }) {
       ${speaking ? `<div class="phase-actions">${command('focus-chat', '前往廣場', 'message', 'primary', disabled)}
         ${command('finish-last-words', '遺言完畢', 'check', '', disabled || chatPending)}</div>` : ''}`;
   }
-  if (room.phase === 'discussion') {
+  const tieSpeech = room.phase === 'tie-speech';
+  if (room.phase === 'discussion' || tieSpeech) {
     const prompt = room.you.action?.kind === 'knight' ? actionText.knight[0] : '在村莊廣場分享線索，討論今天要放逐誰。';
     const turn = room.speech;
     const speaking = turn?.playerId === room.you.id;
-    const title = turn ? '輪流發言' : '討論';
+    const title = tieSpeech ? '平票發言' : turn ? '輪流發言' : '討論';
     let subtitle = spectator || prompt;
     if (turn) subtitle = speaking ? '輪到你發言。講完後可以提前交棒。' : `輪到 ${html(playerById(turn.playerId)?.name)} 發言。`;
     const progress = turn ? `第 ${turn.number} / ${turn.total} 位 · 時間到自動交棒` : '倒數結束後會自動開始投票';
-    return `${phaseHeading('sun', 'gold', `第 ${room.round} 天 · ${title}`, subtitle, timer)}
+    return `${phaseHeading(tieSpeech ? 'message' : 'sun', 'gold', `第 ${room.round} 天 · ${title}`, subtitle, timer)}
       <p class="phase-detail">${html(room.note)}</p>
       <div class="phase-bottom"><small>${progress}</small><div class="phase-actions">
-      ${speaking ? command('finish-speech', '發言完畢', 'check', 'primary', disabled) : ''}
-      ${host ? command('begin-vote', turn ? '提前投票' : '開始投票', 'vote', turn ? '' : 'primary', disabled) : ''}</div></div>`;
+      ${speaking && tieSpeech ? command('focus-chat', '前往廣場', 'message', '', disabled) : ''}
+      ${speaking ? command('finish-speech', '發言完畢', 'check', 'primary', disabled || chatPending) : ''}
+      ${host && !tieSpeech ? command('begin-vote', turn ? '提前投票' : '開始投票', 'vote', turn ? '' : 'primary', disabled) : ''}</div></div>`;
   }
-  const voting = me?.role === 'fool' ? '你已公開愚者身分，這輪仍可在廣場發言。' : actionText.vote[0];
-  return `${phaseHeading('vote', 'gold', `第 ${room.round} 天 · 投票`, spectator || facedown || voting, timer)}
+  const runoff = room.runoffCandidateIds !== null;
+  const voting = me?.role === 'fool' ? '你已公開愚者身分，這輪仍可在廣場發言。' : actionText[runoff ? 'runoff' : 'vote'][0];
+  return `${phaseHeading('vote', 'gold', `第 ${room.round} 天 · ${runoff ? '重投' : '投票'}`, spectator || facedown || voting, timer)}
     <p class="phase-detail">已投票 ${room.voteCount} / ${room.voterCount} 人 · 結算後公開票型</p>`;
 }
 
 function showVoteHistory() {
-  const results = room.voteHistory.toReversed().map(({ round, outcome, ballots }, index) => `
+  const results = room.voteHistory.toReversed().map(({ round, runoff, outcome, ballots }, index) => {
+    const title = `第 ${round} 天 · ${runoff ? '重投' : '首輪投票'}`;
+    return `
     <details class="vote-result"${index === 0 ? ' open' : ''}>
-      <summary><strong>第 ${round} 天</strong><span>${html(outcome)}</span></summary>
-      <table aria-label="第 ${round} 天票型">
+      <summary><strong>${title}</strong><span>${html(outcome)}</span></summary>
+      <table aria-label="${title}的票型">
         <thead><tr><th scope="col">投票者</th><th scope="col">投給誰</th></tr></thead>
         <tbody>${ballots.map(({ voterId, targetId, submitted }) => {
           const voter = playerById(voterId);
@@ -560,7 +566,8 @@ function showVoteHistory() {
           return `<tr><th scope="row"><bdi>${html(voter.name)}</bdi></th><td><bdi>${choice}</bdi></td></tr>`;
         }).join('')}</tbody>
       </table>
-    </details>`);
+    </details>`;
+  });
   showDialog('投票紀錄', `<div class="vote-results">${results.join('')}</div>`);
 }
 
@@ -713,6 +720,7 @@ function seatsMarkup({ online, alive, disabled, limits }) {
     const selectable = you.action?.targets.includes(player.id) ?? false;
     const selected = selectable && chosen === player.id;
     const out = player.left || !player.alive;
+    const candidate = !out && room.runoffCandidateIds?.includes(player.id);
     const lastWords = room.lastWordsPlayerId === player.id;
     const speaking = lastWords || room.speech?.playerId === player.id;
     const teammate = you.team.includes(player.id);
@@ -729,6 +737,7 @@ function seatsMarkup({ online, alive, disabled, limits }) {
       <span class="seat-status"><i class="dot${player.connected && !out ? ' online' : ''}"></i>${status}${player.id === you.id ? ' · 你' : ''}
       ${revealed ? `<span class="badge ${ROLES[revealed].color}">${ROLES[revealed].name}</span>` : ''}
       ${speaking ? `<span class="badge violet">${lastWords ? '遺言中' : '發言中'}</span>` : ''}
+      ${candidate ? '<span class="badge gold">平票候選</span>' : ''}
       ${wolfVotes ? `<span class="badge rose">${wolfVotes} 張狼票</span>` : ''}</span>
       ${ballot ? `<span class="seat-ballot">${ballot}</span>` : ''}</span>
       ${selected ? `<span class="selection-check">${icon('check')}</span>` : ''}`;
@@ -754,7 +763,7 @@ function seatsMarkup({ online, alive, disabled, limits }) {
 function actionMarkup(disabled) {
   const { action } = room.you;
   if (action.kind === 'witch') return potionMarkup(action, disabled);
-  const [prompt, confirm, skip] = actionText[action.kind];
+  const [prompt, confirm, skip] = actionText[action.kind === 'vote' && room.runoffCandidateIds ? 'runoff' : action.kind];
   const original = playerById(action.targetId);
   const draft = playerById(targetDraft);
   const submitted = original ? `已提交 · ${html(original.name)}` : action.kind === 'wolf' ? '已選擇不襲擊' : '已提交';
@@ -851,6 +860,7 @@ function renderChat() {
   if (activeChannel === 'history') message = '重要事件會記在這裡。';
   else if (room.pausedRemainingMs !== null) message = '遊戲暫停中，發言已暫停。';
   else if (activeChannel === 'village' && room.lastWordsPlayerId) message = '遺言時間只開放被放逐的玩家發言。';
+  else if (activeChannel === 'village' && room.phase === 'tie-speech') message = '平票候選人正在依序發言。';
   else if (activeChannel === 'village' && room.speech && playerById(room.you.id)?.alive) message = '輪到你的座位時即可發言。';
   hint.textContent = message;
 }
@@ -875,7 +885,8 @@ function showRules() {
       <li><strong>夜晚 · ${PHASE_SECONDS.night} 秒</strong>狼隊可在座位查看彼此的襲擊票。最高票是襲擊目標，並列時隨機選一位。沒有襲擊票時，狼隊不襲擊。預言家可查驗陣營。守衛可保護自己或其他人，同一人須隔夜才能再守。</li>
       <li><strong>女巫用藥 · ${PHASE_SECONDS.witch} 秒</strong>每局有一瓶解藥和一瓶毒藥，每晚可用一瓶。解藥能救狼隊當晚的襲擊目標，包含自己。毒藥能讓一位其他存活玩家出局。</li>
       <li><strong>白天討論</strong>房主可在大廳調整討論方式和倒數。自由討論開放給所有存活玩家。輪流發言依座位順序進行，發言者可提前交棒，最後一位講完就進入投票。</li>
-      <li><strong>白天投票 · ${PHASE_SECONDS.vote} 秒</strong>玩家各投一票或棄票。最高票的玩家出局，最高票平手時無人出局。結算後可在「投票紀錄」查看每位玩家投給誰。</li>
+      <li><strong>白天投票 · ${PHASE_SECONDS.vote} 秒</strong>最高票者出局。若最高票平手，候選人按座位各發言一次，接著只針對他們重投一輪。重投再平手或投票無有效票時無人出局。兩輪票型都可在「投票紀錄」查看。</li>
+      <li><strong>平票發言</strong>自由討論局每人 ${PHASE_SECONDS['tie-speech']} 秒，輪流發言局使用房主設定的每人時間。候選人可按「發言完畢」提前交棒。</li>
       <li><strong>放逐遺言 · ${PHASE_SECONDS['last-words']} 秒</strong>被放逐的玩家可在村莊廣場留下遺言，並按「遺言完畢」提前結束。若是獵人，遺言結束後才進入反擊。</li>
       <li><strong>騎士決鬥</strong>每局一次。討論時選中狼人，狼人出局並提早入夜。選中村民陣營，騎士出局，白天繼續。</li>
       <li><strong>愚者翻牌</strong>第一次因投票要被放逐時公開身分並留在場上，之後只保留發言權。</li>
