@@ -63,7 +63,12 @@
 
           <div id="entry-panel" role="tabpanel" aria-labelledby="create-tab">
             <form id="entry-form">
-              <label class="field" for="nickname">
+              <fieldset class="room-type" id="room-type">
+                <legend>怎麼玩</legend>
+                <label><input type="radio" name="type" value="online" checked><span><b>線上房間</b>每個人用自己的裝置玩</span></label>
+                <label><input type="radio" name="type" value="table"><span><b>面對面，主機當天神</b>這台裝置放桌上唸流程，不占座位</span></label>
+              </fieldset>
+              <label class="field" for="nickname" id="name-field">
                 <span>你的暱稱</span>
                 <span class="input-wrap"><span data-icon="user"></span><input id="nickname" name="nickname" placeholder="輸入暱稱" maxlength="32" autocomplete="nickname" required></span>
               </label>
@@ -76,6 +81,7 @@
             </form>
           </div>
 
+          <button class="button rejoin" id="rejoin-button" type="button" hidden><span data-icon="refresh"></span><span id="rejoin-label"></span></button>
           <p class="entry-note" id="entry-note"><span data-icon="link"></span>建立後可分享房間碼與邀請連結</p>
         </section>
       </div>

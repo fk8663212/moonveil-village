@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addPlayer, advancePhase, beginVote, chooseHost, createGame, finishLastWords, finishSpeech, postMessage,
+  addPlayer, advancePhase, advanceTable, beginVote, chooseHost, createGame, finishLastWords, finishSpeech, postMessage,
   readyForNight, rematch, removePlayer, revealRole, setDiscussion, setMode, setPaused,
   setWolfDraft, startGame, submitMove, submitPotion, viewFor,
 } from '../game.mjs';
+import { linesFor } from '../public/narrator.mjs';
 
 function makeRoom(count) {
   const game = createGame('ABCD23');
@@ -265,7 +266,7 @@ test('房主斷線時在線玩家可接手繼續，遺言玩家離席後才在�
 
 test('房主可在大廳設定自由討論時間，存活玩家皆可發言', () => {
   const { game, host, players } = makeRoom(4);
-  assert.deepEqual(viewFor(game, host).discussion, { mode: 'free', seconds: 90 });
+  assert.deepEqual(viewFor(game, host).discussion, { mode: 'free', seconds: 90, untimed: false });
   assert.throws(() => setDiscussion(game, players[1], game.phaseId, 'turns', 30), /只有房主/);
   assert.throws(() => setDiscussion(game, host, game.phaseId, 'unknown', 30), /請選擇/);
   assert.throws(() => setDiscussion(game, host, game.phaseId, 'turns', 181), /5–180/);
@@ -946,4 +947,215 @@ test('愚者首次免於放逐，之後不計入投票進度', () => {
   assert.equal(viewFor(game, host).voteHistory[1].ballots.length, 4);
   advancePhase(game);
   assert.equal(game.phase, 'night');
+});
+
+test('發言不限時由發言者或房主推進，離線的玩家仍保有發言機會', () => {
+  const { game, players, host } = makeRoom(6);
+  assert.throws(() => setDiscussion(game, host, game.phaseId, 'turns', 30, 'yes'), /是否限時/);
+  setDiscussion(game, host, game.phaseId, 'turns', 30, true);
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  assert.ok(game.deadline);
+  players[1].connected = false;
+  advancePhase(game);
+  assert.equal(game.phase, 'discussion');
+  assert.equal(game.deadline, null);
+  assert.throws(() => finishSpeech(game, players[2], game.phaseId), /其他玩家發言/);
+  finishSpeech(game, host, game.phaseId);
+  assert.equal(viewFor(game, host).speech.playerId, players[1].id);
+  finishSpeech(game, host, game.phaseId);
+  assert.equal(viewFor(game, host).speech.playerId, players[2].id);
+
+  beginVote(game, host, game.phaseId);
+  assert.ok(game.deadline);
+  const target = players.find((player) => player !== host && player.role === 'villager');
+  submitMove(game, players.find((player) => player !== target), game.phaseId, target.id);
+  advancePhase(game);
+  assert.equal(game.phase, 'last-words');
+  assert.equal(game.deadline, null);
+  const other = players.find((player) => player !== host && player !== target);
+  assert.throws(() => finishLastWords(game, other, game.phaseId), /只有被放逐/);
+  finishLastWords(game, host, game.phaseId);
+  assert.notEqual(game.phase, 'last-words');
+});
+
+test('限時局的房主不能替其他人結束發言', () => {
+  const { game, host, players } = makeRoom(4);
+  setDiscussion(game, host, game.phaseId, 'turns', 30);
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  advancePhase(game);
+  finishSpeech(game, host, game.phaseId);
+  assert.equal(viewFor(game, host).speech.playerId, players[1].id);
+  assert.throws(() => finishSpeech(game, host, game.phaseId), /其他玩家發言/);
+});
+
+function tableRoom(count, mode) {
+  const game = createGame('ABCD23', true);
+  const { narrator } = game;
+  narrator.connected = true;
+  setMode(game, narrator, game.phaseId, mode);
+  const players = Array.from({ length: count }, (_, index) => addPlayer(game, `玩家 ${index + 1}`));
+  for (const player of players) player.connected = true;
+  startGame(game, narrator, game.phaseId);
+  finishDeal(game);
+  return { game, narrator, players, role: (name) => players.find((player) => player.role === name) };
+}
+
+function goTo(game, step) {
+  for (let guard = 0; viewFor(game, game.narrator).nightStep !== step; guard++) {
+    assert.ok(guard < 12, `沒有叫到 ${step}`);
+    advancePhase(game);
+  }
+}
+
+test('主機當天神時不占座位，由主機控制流程，玩家看不到房主操作', () => {
+  const game = createGame('ABCD23', true);
+  const { narrator } = game;
+  narrator.connected = true;
+  const players = ['甲', '乙', '丙', '丁'].map((name) => addPlayer(game, name));
+  for (const player of players) player.connected = true;
+  assert.equal(game.hostId, narrator.id);
+  assert.equal(viewFor(game, narrator).players.length, 4);
+  assert.throws(() => startGame(game, players[0], game.phaseId), /只有房主/);
+  startGame(game, narrator, game.phaseId);
+  assert.equal(game.players.length, 4);
+  assert.equal(game.deadline, null);
+  assert.throws(() => advanceTable(game, players[0], game.phaseId), /只有房主/);
+  advanceTable(game, narrator, game.phaseId);
+  assert.equal(game.phase, 'night');
+  assert.throws(() => advanceTable(game, narrator, game.phaseId), /不適用/);
+
+  narrator.connected = false;
+  narrator.away = true;
+  chooseHost(game);
+  assert.equal(game.hostId, players[0].id);
+  narrator.connected = true;
+  narrator.away = false;
+  chooseHost(game);
+  assert.equal(game.hostId, narrator.id);
+});
+
+test('主機當天神時依序叫角色，只有被叫到的人能行動', () => {
+  const { game, narrator, players, role } = tableRoom(12, 'wolf-beauty-knight');
+  assert.deepEqual(viewFor(game, narrator).nightSteps, ['close', 'guard', 'wolf', 'wolf-beauty', 'seer', 'witch']);
+  assert.ok(players.every((player) => !viewFor(game, player).you.action && !viewFor(game, player).you.nightSkill));
+  const seer = role('seer');
+  const wolves = players.filter((player) => ['wolf', 'wolf-beauty'].includes(player.role));
+  assert.throws(() => submitMove(game, seer, game.phaseId, wolves[0].id), /目前無法執行/);
+
+  goTo(game, 'wolf');
+  assert.throws(() => submitMove(game, seer, game.phaseId, wolves[0].id), /目前無法執行/);
+  assert.throws(() => submitMove(game, role('wolf-beauty'), game.phaseId, seer.id, 'night-skill'), /目前無法執行/);
+  const victim = role('villager');
+  for (const wolf of wolves) submitMove(game, wolf, game.phaseId, victim.id);
+  assert.equal(viewFor(game, narrator).nightStep, 'wolf');
+
+  goTo(game, 'seer');
+  submitMove(game, seer, game.phaseId, wolves[0].id);
+  assert.deepEqual(viewFor(game, seer).you.visions, [{ round: 1, name: wolves[0].name, wolf: true }]);
+  assert.throws(() => submitMove(game, seer, game.phaseId, victim.id), /已經查驗過/);
+
+  goTo(game, 'witch');
+  assert.equal(viewFor(game, role('witch')).you.action.attackedId, victim.id);
+  submitPotion(game, role('witch'), game.phaseId, 'skip');
+  advancePhase(game);
+  assert.equal(game.phase, 'dawn');
+  assert.match(game.note, new RegExp(victim.name));
+  assert.equal(seer.visions.length, 1);
+  advanceTable(game, narrator, game.phaseId);
+  assert.equal(game.phase, 'discussion');
+  assert.ok(game.speech);
+});
+
+test('主機和其他玩家的畫面不會透露誰在行動、剩餘時間或誰已出局', () => {
+  const { game, narrator, players, role } = tableRoom(9, 'nine-classic');
+  goTo(game, 'seer');
+  const seer = role('seer');
+  const others = players.filter((player) => player !== seer);
+  const hidden = (viewer) => {
+    const { deadline, pausedRemainingMs, players: seats, you } = viewFor(game, viewer);
+    return { deadline, pausedRemainingMs, roles: seats.map((seat) => seat.role), action: you.action };
+  };
+  const before = [narrator, ...others].map(hidden);
+  assert.ok(viewFor(game, seer).deadline);
+  assert.ok(before.every(({ deadline, action, roles }) => deadline === null && action === null && roles.every((id) => !id)));
+  submitMove(game, seer, game.phaseId, others[0].id);
+  assert.deepEqual([narrator, ...others].map(hidden), before);
+
+  setPaused(game, narrator, game.phaseId, true);
+  assert.equal(viewFor(game, narrator).pausedRemainingMs, 0);
+  setPaused(game, narrator, game.phaseId, false);
+  assert.ok(game.deadline > Date.now());
+
+  seer.alive = false;
+  goTo(game, 'witch');
+  for (let guard = 0; game.phase !== 'night'; guard++) {
+    assert.ok(guard < 40);
+    advancePhase(game);
+  }
+  assert.ok(viewFor(game, narrator).nightSteps.includes('seer'));
+  goTo(game, 'seer');
+  assert.ok(game.deadline);
+});
+
+test('主機公布投票結果後才進入遺言，平手時才輪到候選人發言', () => {
+  const { game, narrator, players } = tableRoom(6, 'six-guard');
+  while (game.phase !== 'dawn') advancePhase(game);
+  advanceTable(game, narrator, game.phaseId);
+  beginVote(game, narrator, game.phaseId);
+  const [first, second] = players;
+  submitMove(game, first, game.phaseId, second.id);
+  submitMove(game, second, game.phaseId, first.id);
+  advancePhase(game);
+  assert.equal(game.phase, 'verdict');
+  assert.equal(viewFor(game, narrator).voteHistory.length, 1);
+  advanceTable(game, narrator, game.phaseId);
+  assert.equal(game.phase, 'tie-speech');
+  advanceTable(game, narrator, game.phaseId);
+  advanceTable(game, narrator, game.phaseId);
+  assert.equal(game.phase, 'vote');
+  const target = players.slice(0, 2).find(({ role }) => role !== 'wolf') ?? first;
+  submitMove(game, players[2], game.phaseId, target.id);
+  advancePhase(game);
+  assert.equal(game.phase, 'verdict');
+  removePlayer(game, players[5]);
+  assert.equal(game.phase, 'verdict');
+  advanceTable(game, narrator, game.phaseId);
+  assert.equal(game.lastWordsPlayerId, target.id);
+});
+
+test('夜裡出局的獵人在天亮公布後才反擊', () => {
+  const { game, narrator, players, role } = tableRoom(6, 'six-hunter');
+  goTo(game, 'wolf');
+  for (const wolf of players.filter((player) => player.role === 'wolf')) submitMove(game, wolf, game.phaseId, role('hunter').id);
+  while (game.phase !== 'dawn') advancePhase(game);
+  assert.equal(viewFor(game, role('hunter')).you.action, null);
+  advanceTable(game, narrator, game.phaseId);
+  assert.equal(game.phase, 'hunter');
+  assert.equal(viewFor(game, role('hunter')).you.action.kind, 'hunter');
+});
+
+test('旁白依序唸出閉眼、睜眼和結果，不重複已公布的內容', () => {
+  const { game, narrator, players, role } = tableRoom(6, 'six-hunter');
+  const say = (move) => {
+    const before = viewFor(game, narrator);
+    move();
+    return linesFor(before, viewFor(game, narrator)).map(({ text }) => text);
+  };
+  const next = () => say(() => advancePhase(game));
+  assert.deepEqual(linesFor(null, viewFor(game, narrator)), []);
+  assert.deepEqual(next(), ['狼人請睜眼。請確認隊友，並選擇今晚要襲擊的人。']);
+  const hunter = role('hunter');
+  for (const wolf of players.filter((player) => player.role === 'wolf')) {
+    assert.deepEqual(say(() => submitMove(game, wolf, game.phaseId, hunter.id)), []);
+  }
+  assert.deepEqual(say(() => setPaused(game, narrator, game.phaseId, true)), []);
+  assert.deepEqual(say(() => setPaused(game, narrator, game.phaseId, false)), ['狼人請睜眼。請確認隊友，並選擇今晚要襲擊的人。']);
+  assert.deepEqual(next(), ['狼人請閉眼。', '預言家請睜眼。請選擇今晚要查驗的人。']);
+  assert.deepEqual(next(), ['預言家請閉眼。', '天亮了，請大家睜眼。', `昨夜，${hunter.name} 出局。`]);
+  assert.deepEqual(next(), ['獵人出局。請在手機上決定是否反擊。']);
+  const target = role('villager');
+  const spoken = say(() => submitMove(game, hunter, game.phaseId, target.id));
+  assert.equal(spoken[0], `獵人反擊，${target.name} 出局。`);
 });

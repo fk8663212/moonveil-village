@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import {
-  DISCUSSION_MODES, MESSAGE_LIMIT, MODES, NAME_LIMIT, PHASE_SECONDS,
+  DISCUSSION_MODES, MESSAGE_LIMIT, MODES, NAME_LIMIT, PHASE_SECONDS, TABLE_SECONDS,
   boardLimits, customRoleError, discussionError, isWolfRole, roleCounts,
 } from './public/rules.mjs';
 
@@ -9,6 +9,8 @@ const CHANNELS = {
   deal: null,
   night: 'wolf',
   witch: null,
+  dawn: null,
+  verdict: null,
   discussion: 'village',
   vote: 'village',
   'tie-speech': 'village',
@@ -18,6 +20,9 @@ const CHANNELS = {
 };
 
 const NIGHT_ROLES = new Set(['seer', 'guard']);
+// Face to face, roles open their eyes one at a time. The witch follows in her own phase.
+const TABLE_NIGHT = ['guard', 'wolf', 'wolf-beauty', 'gargoyle', 'gravekeeper', 'seer'];
+const TABLE_ADVANCE = new Set(['deal', 'dawn', 'verdict', 'discussion', 'tie-speech', 'last-words']);
 
 export class GameError extends Error {
   constructor(message, status = 409) {
@@ -26,14 +31,23 @@ export class GameError extends Error {
   }
 }
 
-export function createGame(code) {
+// A table game is played face to face. The shared screen narrates and holds no seat or secret.
+export function createGame(code, table = false) {
+  const narrator = table ? {
+    id: randomUUID(), connected: false, away: false, left: false, alive: false, role: null, roleRevealed: false, visions: [],
+  } : null;
   return {
     code,
+    narrator,
+    turn: null,
+    proceed: null,
     players: [],
-    hostId: null,
+    hostId: narrator?.id ?? null,
     mode: 'basic',
     customRoles: null,
-    discussion: { mode: 'free', seconds: DISCUSSION_MODES.free.defaultSeconds },
+    discussion: table
+      ? { mode: 'turns', seconds: DISCUSSION_MODES.turns.defaultSeconds, untimed: true }
+      : { mode: 'free', seconds: DISCUSSION_MODES.free.defaultSeconds, untimed: false },
     speech: null,
     phase: 'lobby',
     phaseId: 0,
@@ -60,12 +74,25 @@ export function createGame(code) {
   };
 }
 
+function cleanName(input) {
+  return typeof input === 'string' ? input.trim().normalize('NFC') : '';
+}
+
+export function playerNamed(game, input) {
+  const name = cleanName(input).toLowerCase();
+  return game.players.find((player) => !player.left && player.name.toLowerCase() === name);
+}
+
 export function addPlayer(game, input) {
-  if (game.phase !== 'lobby') throw new GameError('這個房間已經開局，請等下一局。');
+  if (game.phase !== 'lobby') {
+    throw new GameError(playerNamed(game, input)
+      ? '這個座位目前仍在線。請先關閉原本的遊戲分頁，等約半分鐘再試。'
+      : '這個房間已經開局。要回到原本的座位，請輸入開局時的暱稱。');
+  }
   const { maximum } = boardLimits(game.mode, game.customRoles);
   if (game.players.length >= maximum) throw new GameError(`這副板子的 ${maximum} 個座位已滿。`);
 
-  const name = typeof input === 'string' ? input.trim().normalize('NFC') : '';
+  const name = cleanName(input);
   if (!name || [...name].length > NAME_LIMIT || /[\p{Cc}\u2028\u2029]/u.test(name)) {
     throw new GameError(`請輸入 1–${NAME_LIMIT} 字的暱稱。`, 400);
   }
@@ -78,6 +105,7 @@ export function addPlayer(game, input) {
     seat: game.nextSeat++,
     name,
     connected: false,
+    away: false,
     left: false,
     alive: true,
     role: null,
@@ -95,8 +123,12 @@ export function addPlayer(game, input) {
 }
 
 export function chooseHost(game, preferOnline = false) {
+  if (game.narrator && (game.narrator.connected || !game.narrator.away)) {
+    game.hostId = game.narrator.id;
+    return;
+  }
   const current = game.players.find((player) => player.id === game.hostId && !player.left);
-  if (current?.connected || (current && !preferOnline && game.pausedRemainingMs === null)) return;
+  if (current?.connected || (current && !current.away && !preferOnline && game.pausedRemainingMs === null)) return;
   const next = game.players.find((player) => player.connected && !player.left)
     ?? game.players.find((player) => !player.left);
   game.hostId = next?.id ?? null;
@@ -150,14 +182,16 @@ export function setMode(game, player, phaseId, mode, customRoles) {
   log(game, mode === 'custom' ? '房主套用了自訂角色配置。' : `房主切換為${name}。`, 'join');
 }
 
-export function setDiscussion(game, player, phaseId, mode, seconds) {
+export function setDiscussion(game, player, phaseId, mode, seconds, untimed = false) {
   requireHost(game, player);
   requirePhase(game, 'lobby', phaseId);
   const error = discussionError(mode, seconds);
   if (error) throw new GameError(error, 400);
-  if (game.discussion.mode === mode && game.discussion.seconds === seconds) return;
-  game.discussion = { mode, seconds };
-  const duration = mode === 'turns' ? `每人 ${seconds} 秒` : `${seconds} 秒`;
+  if (typeof untimed !== 'boolean') throw new GameError('請選擇是否限時。', 400);
+  const current = game.discussion;
+  if (current.mode === mode && current.seconds === seconds && current.untimed === untimed) return;
+  game.discussion = { mode, seconds, untimed };
+  const duration = untimed ? '發言不限時' : mode === 'turns' ? `每人 ${seconds} 秒` : `${seconds} 秒`;
   log(game, `房主設定白天為${DISCUSSION_MODES[mode].name}，${duration}。`, 'join');
 }
 
@@ -187,7 +221,7 @@ export function startGame(game, player, phaseId) {
   });
   game.round = 1;
   game.note = '';
-  enterPhase(game, 'deal');
+  enterPhase(game, 'deal', game.narrator ? null : PHASE_SECONDS.deal);
   game.deal = { id: game.phaseId, ready: new Set() };
   log(game, '身分牌已發放。請翻開自己的牌。', 'deal');
 }
@@ -237,15 +271,26 @@ export function beginVote(game, player, phaseId) {
   openVoting(game);
 }
 
+export function advanceTable(game, player, phaseId) {
+  requireHost(game, player);
+  requireRunning(game);
+  if (!game.narrator || !TABLE_ADVANCE.has(game.phase) || phaseId !== game.phaseId) {
+    throw new GameError('這個操作已不適用於目前階段。');
+  }
+  advancePhase(game);
+}
+
 export function finishSpeech(game, player, phaseId) {
   requirePhase(game, game.runoffCandidateIds ? 'tie-speech' : 'discussion', phaseId);
-  if (currentSpeakerId(game) !== player.id || !living(player)) throw new GameError('目前輪到其他玩家發言。');
+  const speakerId = currentSpeakerId(game);
+  const ownTurn = speakerId === player.id && living(player);
+  if (!speakerId || (!ownTurn && !canEndSpeech(game, player))) throw new GameError('目前輪到其他玩家發言。');
   nextSpeaker(game);
 }
 
 export function finishLastWords(game, player, phaseId) {
   requirePhase(game, 'last-words', phaseId);
-  if (game.lastWordsPlayerId !== player.id || player.left) throw new GameError('只有被放逐的玩家能結束遺言。');
+  if ((game.lastWordsPlayerId !== player.id || player.left) && !canEndSpeech(game, player)) throw new GameError('只有被放逐的玩家能結束遺言。');
   resolveLastWords(game);
 }
 
@@ -255,6 +300,7 @@ export function setPaused(game, player, phaseId, paused) {
   if (paused) {
     if (game.deadline === null) throw new GameError('目前無法暫停遊戲。');
     game.pausedRemainingMs = Math.max(0, game.deadline - Date.now());
+    shiftTurn(game, -Date.now());
     game.deadline = null;
     game.phaseId++;
     log(game, '房主暫停了遊戲。', 'pause');
@@ -262,6 +308,7 @@ export function setPaused(game, player, phaseId, paused) {
     if (game.pausedRemainingMs === null) throw new GameError('遊戲目前沒有暫停。');
     game.deadline = Date.now() + game.pausedRemainingMs;
     game.pausedRemainingMs = null;
+    shiftTurn(game, Date.now());
     game.phaseId++;
     log(game, '房主繼續了遊戲。', 'resume');
     settleAfterDeparture(game);
@@ -270,7 +317,7 @@ export function setPaused(game, player, phaseId, paused) {
 
 export function setWolfDraft(game, player, phaseId, targetId) {
   requirePhase(game, 'night', phaseId);
-  if (!living(player) || !player.roleRevealed || !isPackWolf(player.role)) {
+  if (actionKind(game, player) !== 'wolf' || !player.roleRevealed || !isPackWolf(player.role)) {
     throw new GameError('只有在場的狼隊成員能分享襲擊暫選。', 403);
   }
   if (targetId !== null && !eligibleTargets(game, player, 'wolf').some(({ id }) => id === targetId)) {
@@ -298,6 +345,12 @@ export function submitMove(game, player, phaseId, targetId, type = 'move') {
     return;
   }
   const moves = isNightSkill ? game.nightSkillMoves : game.moves;
+  const inspects = kind === 'seer' || kind === 'inspect';
+  if (game.turn && inspects) {
+    // At the table the result is shown while the eyes are open, so the choice is final.
+    if (moves.has(player.id)) throw new GameError('今晚已經查驗過了。');
+    if (target) recordVision(game, player, target);
+  }
   moves.set(player.id, targetId);
   if (kind === 'wolf') game.wolfDrafts.delete(player.id);
   advanceIfReady(game);
@@ -322,6 +375,7 @@ export function submitPotion(game, player, phaseId, potion, targetId) {
   } else {
     throw new GameError('無法辨識這個用藥操作。', 400);
   }
+  if (game.turn) closeTurnSoon(game);
 }
 
 export function postMessage(game, player, channel, input, phaseId) {
@@ -349,8 +403,12 @@ export function advancePhase(game) {
   if (game.pausedRemainingMs !== null) return;
   if (game.phase === 'deal') {
     beginNight(game);
+  } else if (game.proceed) {
+    game.proceed();
   } else if (game.phase === 'night') {
-    resolveNight(game);
+    const next = game.turn?.steps[game.turn.index + 1];
+    if (next && next !== 'witch') openTurn(game);
+    else resolveNight(game);
   } else if (game.phase === 'witch') {
     resolveWitch(game);
   } else if (game.speech) {
@@ -370,8 +428,15 @@ export function viewFor(game, player) {
   const role = player.roleRevealed ? player.role : null;
   const packMember = isPackWolf(role);
   const team = packMember && game.phase !== 'deal' ? game.players.filter((member) => isPackWolf(member.role)) : [];
+  const action = role ? actionFor(game, player, actionKind(game, player)) : null;
+  const nightSkill = role ? actionFor(game, player, nightSkillKind(game, player), game.nightSkillMoves) : null;
+  // A turn without a living actor is shorter, so only the acting player may see the time left.
+  const hideTime = game.turn !== null && !action && !nightSkill;
   return {
     code: game.code,
+    narratorId: game.narrator?.id ?? null,
+    nightSteps: game.turn?.steps ?? null,
+    nightStep: game.turn?.steps[game.turn.index] ?? null,
     hostId: game.hostId,
     mode: game.mode,
     customRoles: game.customRoles,
@@ -385,8 +450,8 @@ export function viewFor(game, player) {
     phaseId: game.phaseId,
     dealId: game.deal?.id ?? null,
     readyCount: game.phase === 'deal' ? game.deal.ready.size : null,
-    deadline: game.deadline,
-    pausedRemainingMs: game.pausedRemainingMs,
+    deadline: hideTime ? null : game.deadline,
+    pausedRemainingMs: hideTime && game.pausedRemainingMs !== null ? 0 : game.pausedRemainingMs,
     sentAt: Date.now(),
     round: game.round,
     winner: game.winner,
@@ -418,8 +483,8 @@ export function viewFor(game, player) {
       channel: writableChannel(game, player),
       ...(role === 'witch' ? { potions: player.potions } : {}),
       ...(role === 'wolf-beauty' ? { charmedPlayerId: game.charmedPlayerId } : {}),
-      action: role ? actionFor(game, player, actionKind(game, player)) : null,
-      nightSkill: role ? actionFor(game, player, nightSkillKind(game, player), game.nightSkillMoves) : null,
+      action,
+      nightSkill,
     },
   };
 }
@@ -443,6 +508,8 @@ function enterPhase(game, phase, duration = PHASE_SECONDS[phase]) {
   game.moves.clear();
   game.wolfDrafts.clear();
   game.nightSkillMoves.clear();
+  game.proceed = null;
+  if (phase !== 'night' && phase !== 'witch') game.turn = null;
   if (phase !== 'discussion' && phase !== 'tie-speech') game.speech = null;
   if (phase !== 'vote' && phase !== 'tie-speech') game.runoffCandidateIds = null;
   if (phase !== 'witch') game.witchTurn = null;
@@ -479,15 +546,20 @@ function actionKind(game, player) {
   if (game.phase === 'discussion' && player.role === 'knight' && !player.publicRole) return 'knight';
   if (game.phase === 'vote' && (player.role !== 'fool' || !player.publicRole)) return 'vote';
   if (game.phase === 'night') {
-    if (canAttack(game, player)) return 'wolf';
+    if (canAttack(game, player) && isTurnOf(game, 'wolf')) return 'wolf';
+    if (!isTurnOf(game, player.role)) return null;
     if (NIGHT_ROLES.has(player.role)) return player.role;
   }
   if (game.phase === 'witch' && (player.potions?.save || player.potions?.poison)) return 'witch';
   return null;
 }
 
+function isTurnOf(game, step) {
+  return !game.turn || game.turn.steps[game.turn.index] === step;
+}
+
 function nightSkillKind(game, player) {
-  if (game.phase !== 'night' || !living(player)) return null;
+  if (game.phase !== 'night' || !living(player) || !isTurnOf(game, player.role)) return null;
   if (player.role === 'wolf-beauty') return 'charm';
   if (player.role === 'gargoyle') return 'inspect';
   return null;
@@ -526,7 +598,7 @@ function eligibleTargets(game, player, kind) {
 }
 
 function writableChannel(game, player) {
-  if (player.left || game.pausedRemainingMs !== null) return null;
+  if (game.narrator || player.left || game.pausedRemainingMs !== null) return null;
   if (game.phase === 'lobby' || game.phase === 'finished') return 'village';
   if (game.phase === 'last-words') return game.lastWordsPlayerId === player.id ? CHANNELS[game.phase] : null;
   if (!living(player) || (game.phase === 'night' && (!isPackWolf(player.role) || !player.roleRevealed))) return null;
@@ -535,7 +607,7 @@ function writableChannel(game, player) {
 }
 
 function settleAfterDeparture(game) {
-  if (game.pausedRemainingMs !== null || ['lobby', 'finished', 'witch'].includes(game.phase)) return;
+  if (game.pausedRemainingMs !== null || game.proceed || ['lobby', 'finished', 'witch'].includes(game.phase)) return;
   if (game.lastWordsPlayerId) {
     if (game.players.find(({ id }) => id === game.lastWordsPlayerId).left) resolveLastWords(game);
     return;
@@ -562,7 +634,49 @@ function advanceIfReady(game) {
   const actors = game.players.filter((player) => actionKind(game, player));
   const nightActors = game.players.filter((player) => nightSkillKind(game, player));
   if ((actors.length || nightActors.length) && actors.every(({ id }) => game.moves.has(id))
-    && nightActors.every(({ id }) => game.nightSkillMoves.has(id))) advancePhase(game);
+    && nightActors.every(({ id }) => game.nightSkillMoves.has(id))) {
+    if (game.turn) closeTurnSoon(game);
+    else advancePhase(game);
+  }
+}
+
+function openTurn(game) {
+  const { turn } = game;
+  const now = Date.now();
+  turn.index++;
+  game.phaseId++;
+  const opening = turn.steps[turn.index] === 'close';
+  // Missing roles are still called for a random time, so silence does not reveal who is out.
+  const [shortest, longest] = TABLE_SECONDS.quiet;
+  turn.quietUntil = now + (opening ? TABLE_SECONDS.close * 1000 : randomInt(shortest * 1000, longest * 1000));
+  turn.latest = now + TABLE_SECONDS.turn * 1000;
+  const acting = game.players.some((player) => actionKind(game, player) || nightSkillKind(game, player));
+  game.deadline = acting ? turn.latest : turn.quietUntil;
+}
+
+function closeTurnSoon(game) {
+  const { quietUntil, latest } = game.turn;
+  game.deadline = Math.min(latest, Math.max(quietUntil, Date.now() + TABLE_SECONDS.settle * 1000));
+}
+
+function shiftTurn(game, amount) {
+  if (!game.turn) return;
+  game.turn.quietUntil += amount;
+  game.turn.latest += amount;
+}
+
+// The table screen shows each result as its own step. Online games continue at once.
+function announce(game, phase, proceed) {
+  if (!game.narrator) {
+    proceed();
+    return;
+  }
+  enterPhase(game, phase, TABLE_SECONDS[phase]);
+  game.proceed = proceed;
+}
+
+function canEndSpeech(game, player) {
+  return (game.discussion.untimed || game.narrator !== null) && game.hostId === player.id;
 }
 
 function currentSpeakerId(game) {
@@ -571,7 +685,7 @@ function currentSpeakerId(game) {
 
 function beginDiscussion(game) {
   if (game.discussion.mode === 'free') {
-    enterPhase(game, 'discussion', game.discussion.seconds);
+    enterPhase(game, 'discussion', game.discussion.untimed ? null : game.discussion.seconds);
     return;
   }
   startSpeechTurns(game, game.players.filter(living).map(({ id }) => id));
@@ -585,10 +699,13 @@ function startSpeechTurns(game, order) {
 function nextSpeaker(game) {
   const { order } = game.speech;
   const phase = game.runoffCandidateIds ? 'tie-speech' : 'discussion';
-  const duration = game.discussion.mode === 'turns' ? game.discussion.seconds : PHASE_SECONDS[phase];
+  const { mode, seconds, untimed } = game.discussion;
+  const timed = mode === 'turns' ? seconds : PHASE_SECONDS[phase];
+  const duration = untimed ? null : timed;
   for (let index = game.speech.index + 1; index < order.length; index++) {
     const speaker = game.players.find(({ id }) => id === order[index]);
-    if (!speaker?.connected || !living(speaker)) continue;
+    // Untimed games are played face to face, so a sleeping phone must not cost its owner a turn.
+    if (!speaker || !living(speaker) || (!speaker.connected && !untimed && !game.narrator)) continue;
     game.speech.index = index;
     enterPhase(game, phase, duration);
     return;
@@ -611,6 +728,10 @@ function tally(targets) {
   return { leaders, count };
 }
 
+function recordVision(game, player, { name, role }) {
+  player.visions.push({ round: game.round, name, ...(player.role === 'gargoyle' ? { role } : { wolf: isWolfRole(role) }) });
+}
+
 function resolveNight(game) {
   const alive = game.players.filter(living);
   const wolves = alive.filter((player) => canAttack(game, player));
@@ -622,13 +743,11 @@ function resolveNight(game) {
 
   const seer = alive.find(({ role }) => role === 'seer');
   const inspected = seer && alive.find(({ id }) => id === game.moves.get(seer.id));
-  if (inspected) {
-    seer.visions.push({ round: game.round, name: inspected.name, wolf: isWolfRole(inspected.role) });
-  }
+  if (inspected && !game.turn) recordVision(game, seer, inspected);
 
   const gargoyle = alive.find(({ role }) => role === 'gargoyle');
   const identified = gargoyle && alive.find(({ id }) => id === game.nightSkillMoves.get(gargoyle.id));
-  if (identified) gargoyle.visions.push({ round: game.round, name: identified.name, role: identified.role });
+  if (identified && !game.turn) recordVision(game, gargoyle, identified);
 
   const beauty = alive.find(({ role }) => role === 'wolf-beauty');
   game.charmedPlayerId = beauty ? game.nightSkillMoves.get(beauty.id) ?? null : null;
@@ -637,6 +756,7 @@ function resolveNight(game) {
   if (game.players.some(({ role }) => role === 'witch')) {
     game.witchTurn = { attackedId, choice: null };
     enterPhase(game, 'witch');
+    if (game.turn) openTurn(game);
     return;
   }
   finishNight(game, [attackedId]);
@@ -662,7 +782,7 @@ function finishNight(game, targets) {
   if (charmed) names.push(charmed.name);
   game.note = names.length ? `昨夜，${names.join('、')} 出局。` : '昨夜是平安夜，沒有人出局。';
   log(game, `第 ${game.round} 天。${game.note}`, victims.length ? 'out' : 'day');
-  finishElimination(game, victims, 'discussion');
+  announce(game, 'dawn', () => finishElimination(game, victims.filter(({ left }) => !left), 'discussion'));
 }
 
 function resolveVote(game) {
@@ -692,15 +812,17 @@ function resolveVote(game) {
   }
   game.voteHistory.push({ round: game.round, runoff, ballots, outcome: game.note });
   log(game, game.note, target && !spared ? 'out' : 'vote');
-  if (needsRunoff) {
-    game.runoffCandidateIds = game.players.filter(({ id }) => leaders.includes(id)).map(({ id }) => id);
-    startSpeechTurns(game, game.runoffCandidateIds);
-  } else if (target && !spared) {
-    game.lastWordsPlayerId = target.id;
-    enterPhase(game, 'last-words');
-  } else {
-    continueGame(game, 'night');
-  }
+  announce(game, 'verdict', () => {
+    if (needsRunoff) {
+      game.runoffCandidateIds = game.players.filter(({ id }) => leaders.includes(id)).map(({ id }) => id);
+      startSpeechTurns(game, game.runoffCandidateIds);
+    } else if (target && !spared && !target.left) {
+      game.lastWordsPlayerId = target.id;
+      enterPhase(game, 'last-words', game.discussion.untimed ? null : PHASE_SECONDS['last-words']);
+    } else {
+      continueGame(game, 'night');
+    }
+  });
 }
 
 function resolveLastWords(game) {
@@ -716,7 +838,7 @@ function resolveDuel(game, knight, opponent) {
     if (opponent.role === 'wolf-beauty') game.charmedPlayerId = null;
     game.note = `騎士 ${knight.name} 決鬥成功，狼人 ${opponent.name} 出局。`;
     log(game, game.note, 'out');
-    continueGame(game, 'night');
+    announce(game, 'verdict', () => continueGame(game, 'night'));
     return;
   }
 
@@ -769,6 +891,12 @@ function beginNight(game) {
   }
   game.exiledPlayerId = null;
   enterPhase(game, 'night');
+  if (game.narrator) {
+    const roles = new Set(game.players.map(({ role }) => role));
+    const called = TABLE_NIGHT.filter((step) => step === 'wolf' || (roles.has(step) && (step !== 'gravekeeper' || game.round > 1)));
+    game.turn = { steps: ['close', ...called, ...(roles.has('witch') ? ['witch'] : [])], index: -1, quietUntil: 0, latest: 0 };
+    openTurn(game);
+  }
   log(game, `第 ${game.round} 夜開始。`, 'night');
 }
 
