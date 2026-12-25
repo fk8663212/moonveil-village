@@ -448,6 +448,11 @@ input::placeholder { color: #9799ae; opacity: 1; }
 .check-field { display: flex; align-items: center; gap: 9px; min-height: 44px; font-size: 14px; font-weight: 600; }
 .check-field input { width: 20px; height: 20px; accent-color: #aa91f2; }
 .discussion-hint { font-size: 13px; }
+.seat-order { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.seat-order .button { justify-content: flex-start; min-height: 48px; }
+.seat-order .button[aria-pressed="true"] { border-color: #a78ad3; background: #342a4c; }
+.seat-order bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seat-number { flex: none; min-width: 1.4em; color: #d8c6ff; font-variant-numeric: tabular-nums; }
 .board-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .board-fields p { grid-column: 1 / -1; font-size: 12px; }
 .board-field { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 7px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 9px; background: #242438; }

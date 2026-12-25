@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import {
   GameError, addPlayer, advancePhase, advanceTable, beginVote, chooseHost, createGame, finishLastWords, finishSpeech, isPackWolf,
   playerNamed, postMessage, readyForNight, rematch, removePlayer, revealRole, setDiscussion, setMode, setPaused,
-  setWolfDraft, startGame, submitMove, submitPotion, viewFor,
+  setSeats, setWolfDraft, startGame, submitMove, submitPotion, viewFor,
 } from './game.mjs';
 import { ROLES, ROOM_CODE } from './public/rules.mjs';
 
@@ -123,7 +123,7 @@ function handleAction(room, session, body) {
     publish(room);
   }
   const { player } = session;
-  const { type, phaseId, dealId, targetId, channel, message, mode, potion, customRoles, seconds, untimed } = body;
+  const { type, phaseId, dealId, targetId, channel, message, mode, potion, customRoles, seconds, untimed, order } = body;
   if (type === 'leave' && player === game.narrator) {
     closeRoom(room);
     return;
@@ -143,6 +143,9 @@ function handleAction(room, session, body) {
       break;
     case 'set-discussion':
       setDiscussion(game, player, phaseId, mode, seconds, untimed);
+      break;
+    case 'set-seats':
+      setSeats(game, player, phaseId, order);
       break;
     case 'start':
       startGame(game, player, phaseId);

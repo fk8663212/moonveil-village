@@ -20,7 +20,7 @@ export function cueFor(previous, next) {
   if (!previous) return null;
   if (previous.phase === 'dawn' && next.phase === 'discussion') return 'turn';
   if (previous.phase !== next.phase || previous.round !== next.round) return PHASE_CUES[next.phase] ?? null;
-  if (previous.speech?.playerId !== next.speech?.playerId) return 'turn';
+  if (previous.speech?.playerId !== next.speech?.playerId || previous.avenger?.playerId !== next.avenger?.playerId) return 'turn';
   return null;
 }
 
