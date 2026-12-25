@@ -1,4 +1,5 @@
 import { ROLES } from './rules.mjs';
+import { playCue } from './sound.mjs';
 
 // The shared screen reads these lines aloud. They only use facts every player may hear.
 export const NIGHT_STEPS = Object.freeze({
@@ -15,6 +16,7 @@ export const NIGHT_STEPS = Object.freeze({
 
 const CLOSE_GAP_MS = 2000;
 const LINE_GAP_MS = 400;
+const GROWL_GAP_MS = 2000;
 
 export function linesFor(previous, next) {
   if (!previous || next.pausedRemainingMs !== null) return [];
@@ -29,6 +31,7 @@ export function linesFor(previous, next) {
   if (next.phase === 'dawn' && moved) lines.push({ text: '天亮了，請大家睜眼。' });
   const result = moved && ['dawn', 'verdict'].includes(next.phase) ? next.note : addedNote(previous.note, next.note);
   if (result) lines.push({ text: result });
+  if (next.bear === 'growl' && previous.bear !== 'growl') lines.push({ cue: 'growl', gap: GROWL_GAP_MS });
   if (moved || resumed) {
     const opening = openingFor(next);
     if (opening) lines.push({ text: opening });
@@ -66,7 +69,12 @@ export function speak(lines) {
   const current = script;
   const next = (index) => {
     if (current !== script || index >= lines.length) return;
-    const { text, gap = LINE_GAP_MS } = lines[index];
+    const { text, cue, gap = LINE_GAP_MS } = lines[index];
+    if (cue) {
+      playCue(cue);
+      setTimeout(next, gap, index + 1);
+      return;
+    }
     // Browsers drop the end event if the utterance is collected, so keep a reference.
     utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'zh-TW';

@@ -18,6 +18,8 @@ let context = null;
 
 export function cueFor(previous, next) {
   if (!previous) return null;
+  // The shared screen growls after reading the news aloud instead.
+  if (next.bear === 'growl' && previous.bear !== 'growl' && !next.narratorId && next.phase !== 'finished') return 'growl';
   if (previous.phase === 'dawn' && next.phase === 'discussion') return 'turn';
   if (previous.phase !== next.phase || previous.round !== next.round) return PHASE_CUES[next.phase] ?? null;
   if (previous.speech?.playerId !== next.speech?.playerId || previous.avenger?.playerId !== next.avenger?.playerId) return 'turn';
@@ -34,6 +36,10 @@ export function unlockSound() {
 
 export function playCue(name) {
   if (context?.state !== 'running') return;
+  if (name === 'growl') {
+    growl(context);
+    return;
+  }
   CUES[name].forEach((frequency, index) => {
     const start = context.currentTime + index * 0.18;
     const tone = context.createOscillator();
@@ -46,4 +52,41 @@ export function playCue(name) {
     tone.start(start);
     tone.stop(start + 0.32);
   });
+}
+
+// Two rough low voices with a fast flutter. The overtones keep it audible on phone speakers.
+export function growl(audio) {
+  const start = audio.currentTime;
+  const end = start + 1.6;
+  const volume = audio.createGain();
+  volume.gain.setValueAtTime(0.0001, start);
+  volume.gain.exponentialRampToValueAtTime(0.4, start + 0.25);
+  volume.gain.setValueAtTime(0.4, start + 0.9);
+  volume.gain.exponentialRampToValueAtTime(0.0001, end);
+  const throat = audio.createBiquadFilter();
+  throat.type = 'lowpass';
+  throat.frequency.setValueAtTime(500, start);
+  throat.frequency.linearRampToValueAtTime(1300, start + 0.5);
+  throat.frequency.linearRampToValueAtTime(350, end);
+  const flutter = audio.createGain();
+  flutter.gain.value = 0.6;
+  const rattle = audio.createOscillator();
+  rattle.frequency.value = 27;
+  const depth = audio.createGain();
+  depth.gain.value = 0.4;
+  rattle.connect(depth).connect(flutter.gain);
+  const voices = [1, 1.06].map((ratio) => {
+    const voice = audio.createOscillator();
+    voice.type = 'sawtooth';
+    voice.frequency.setValueAtTime(85 * ratio, start);
+    voice.frequency.linearRampToValueAtTime(125 * ratio, start + 0.5);
+    voice.frequency.linearRampToValueAtTime(65 * ratio, end);
+    voice.connect(throat);
+    return voice;
+  });
+  throat.connect(flutter).connect(volume).connect(audio.destination);
+  for (const source of [rattle, ...voices]) {
+    source.start(start);
+    source.stop(end);
+  }
 }

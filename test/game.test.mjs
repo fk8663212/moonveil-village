@@ -6,6 +6,7 @@ import {
   setSeats, setWolfDraft, startGame, submitMove, submitPotion, viewFor,
 } from '../game.mjs';
 import { linesFor } from '../public/narrator.mjs';
+import { cueFor } from '../public/sound.mjs';
 
 function makeRoom(count) {
   const game = createGame('ABCD23');
@@ -1196,13 +1197,22 @@ test('輪流發言從昨夜被狼殺死者的下一位開始，沒有狼刀時�
 
 // Seats: 0-2 wolves, 3 wolf king, 4 seer, 5 witch, 6 hunter, 7 silencer, 8-11 villagers.
 function wolfKingRoom() {
+  return twelveRoom('wolf-king-silencer',
+    ['wolf', 'wolf', 'wolf', 'wolf-king', 'seer', 'witch', 'hunter', 'silencer', 'villager', 'villager', 'villager', 'villager']);
+}
+
+function bearRoom() {
+  return twelveRoom('bear-white-wolf',
+    ['wolf', 'wolf', 'villager', 'bear-tamer', 'villager', 'wolf', 'white-wolf-king', 'seer', 'witch', 'guard', 'villager', 'villager']);
+}
+
+function twelveRoom(mode, roles) {
   const { game, players, host } = makeRoom(10);
-  setMode(game, host, game.phaseId, 'wolf-king-silencer');
+  setMode(game, host, game.phaseId, mode);
   for (const name of ['玩家 11', '玩家 12']) players.push(addPlayer(game, name));
   for (const player of players) player.connected = true;
   setDiscussion(game, host, game.phaseId, 'turns', 30);
   startGame(game, host, game.phaseId);
-  const roles = ['wolf', 'wolf', 'wolf', 'wolf-king', 'seer', 'witch', 'hunter', 'silencer', 'villager', 'villager', 'villager', 'villager'];
   players.forEach((player, seat) => {
     player.role = roles[seat];
     player.potions = player.role === 'witch' ? { save: true, poison: true } : null;
@@ -1356,4 +1366,161 @@ test('房主可在大廳照實際座位排序，發言依新順序進行', () =>
   finishDeal(game);
   advancePhase(game);
   assert.deepEqual(game.speech.order, order);
+});
+
+function nightKill(game, wolf, target) {
+  submitMove(game, wolf, game.phaseId, target?.id ?? null);
+  advancePhase(game);
+  assert.equal(game.phase, 'witch');
+  advancePhase(game);
+}
+
+test('熊依左右最近的存活玩家判斷，頭尾相接，天亮時公開且不透露馴熊師', () => {
+  const { game, players } = bearRoom();
+  const [wolf, , left, tamer, right, , , seer] = players;
+  assert.equal(viewFor(game, tamer).you.action, null);
+  nightKill(game, wolf, null);
+  assert.equal(viewFor(game, seer).bear, 'quiet');
+  assert.equal(game.note, '昨夜是平安夜，沒有人出局。 熊沒有咆哮。');
+  assert.equal(viewFor(game, seer).players.find(({ id }) => id === tamer.id).role, undefined);
+
+  // The seat beside the tamer empties, so the next living player counts.
+  openNextNight(game);
+  assert.equal(viewFor(game, seer).bear, null);
+  nightKill(game, wolf, right);
+  assert.equal(viewFor(game, seer).bear, 'growl');
+  assert.match(game.note, /熊咆哮了！$/);
+  assert.match(game.history.at(-1).text, /熊咆哮了！$/);
+
+  right.alive = true;
+  for (const [order, expected] of [
+    [[tamer, left, seer, wolf], 'growl'],
+    [[wolf, left, seer, tamer], 'growl'],
+    [[tamer, left, wolf, seer], 'quiet'],
+  ]) {
+    game.players = [...order, ...players.filter((player) => !order.includes(player))];
+    for (const player of game.players) player.alive = order.includes(player);
+    openNextNight(game);
+    nightKill(game, wolf, null);
+    assert.equal(game.bear, expected);
+  }
+});
+
+function openNextNight(game) {
+  while (game.phase !== 'vote') advancePhase(game);
+  advancePhase(game);
+  assert.equal(game.phase, 'night');
+}
+
+test('馴熊師出局後每天仍公布熊沒有咆哮', () => {
+  const { game, players } = bearRoom();
+  const [wolf, , , tamer, right] = players;
+  nightKill(game, wolf, right);
+  assert.equal(game.bear, 'growl');
+  openNextNight(game);
+  nightKill(game, wolf, tamer);
+  assert.equal(tamer.alive, false);
+  assert.equal(game.bear, 'quiet');
+  assert.match(game.note, /熊沒有咆哮。$/);
+});
+
+test('熊咆哮時線上房間播放熊吼，天神模式由主機唸完結果再播放', () => {
+  const { game, players } = bearRoom();
+  const [wolf, , , , right, , , seer] = players;
+  submitMove(game, wolf, game.phaseId, right.id);
+  advancePhase(game);
+  const before = viewFor(game, seer);
+  advancePhase(game);
+  assert.equal(cueFor(before, viewFor(game, seer)), 'growl');
+  const morning = viewFor(game, seer);
+  advancePhase(game);
+  assert.equal(cueFor(morning, viewFor(game, seer)), 'turn');
+
+  const table = tableRoom(12, 'bear-white-wolf');
+  const tamer = table.role('bear-tamer');
+  const beast = table.role('white-wolf-king');
+  table.game.players = [tamer, beast, ...table.players.filter((player) => player !== tamer && player !== beast)];
+  assert.deepEqual(viewFor(table.game, table.narrator).nightSteps, ['close', 'guard', 'wolf', 'seer', 'witch']);
+  goTo(table.game, 'wolf');
+  assert.equal(viewFor(table.game, beast).you.action.kind, 'wolf');
+  goTo(table.game, 'witch');
+  const night = viewFor(table.game, table.narrator);
+  advancePhase(table.game);
+  const dawn = viewFor(table.game, table.narrator);
+  assert.equal(cueFor(night, dawn), 'day');
+  assert.deepEqual(linesFor(night, dawn).map(({ text, cue }) => text ?? cue),
+    ['女巫請閉眼。', '天亮了，請大家睜眼。', '昨夜是平安夜，沒有人出局。 熊咆哮了！', 'growl']);
+  advancePhase(table.game);
+  assert.ok(!linesFor(dawn, viewFor(table.game, table.narrator)).some(({ cue }) => cue));
+});
+
+test('白狼王在討論時自爆帶走一人，跳過投票直接入夜', () => {
+  const { game, players } = bearRoom();
+  const [wolf, , villager, , , , king, seer] = players;
+  assert.deepEqual(viewFor(game, king).you.team, [0, 1, 5, 6].map((seat) => players[seat].id));
+  assert.equal(viewFor(game, king).you.action.kind, 'wolf');
+  nightKill(game, wolf, null);
+  assert.equal(viewFor(game, king).you.action.kind, 'explode');
+  assert.equal(viewFor(game, seer).you.action, null);
+  assert.throws(() => submitMove(game, king, game.phaseId, null), /選擇一位/);
+  assert.throws(() => submitMove(game, king, game.phaseId, wolf.id), /可指定的玩家/);
+  assert.throws(() => submitMove(game, king, game.phaseId, king.id), /可指定的玩家/);
+  assert.throws(() => submitMove(game, king, game.phaseId - 1, villager.id), /階段已切換/);
+  submitMove(game, king, game.phaseId, villager.id);
+  assert.equal(king.alive, false);
+  assert.equal(villager.alive, false);
+  assert.equal(game.phase, 'night');
+  assert.equal(game.round, 2);
+  assert.deepEqual(game.voteHistory, []);
+  assert.equal(game.note, `白狼王 ${king.name} 自爆，帶走 ${villager.name}。`);
+  const seen = viewFor(game, seer).players;
+  assert.equal(seen.find(({ id }) => id === king.id).role, 'white-wolf-king');
+  assert.equal(seen.find(({ id }) => id === villager.id).role, undefined);
+});
+
+test('白狼王在投票時不能自爆，被放逐時不能帶人', () => {
+  const { game, host, players } = bearRoom();
+  const [wolf, , villager, , , , king] = players;
+  nightKill(game, wolf, null);
+  beginVote(game, host, game.phaseId);
+  assert.equal(viewFor(game, king).you.action.kind, 'vote');
+  submitMove(game, king, game.phaseId, villager.id);
+  assert.equal(villager.alive, true);
+  submitMove(game, villager, game.phaseId, king.id);
+  submitMove(game, wolf, game.phaseId, king.id);
+  advancePhase(game);
+  assert.equal(game.lastWordsPlayerId, king.id);
+  finishLastWords(game, king, game.phaseId);
+  assert.equal(game.phase, 'night');
+});
+
+test('被白狼王帶走的獵人可反擊，之後才判定勝負', () => {
+  const { game, players } = makeRoom(5);
+  setMode(game, players[0], game.phaseId, 'custom', { wolf: 1, 'white-wolf-king': 1, hunter: 1, villager: 2 });
+  startGame(game, players[0], game.phaseId);
+  ['white-wolf-king', 'wolf', 'hunter', 'villager', 'villager'].forEach((role, seat) => { players[seat].role = role; });
+  finishDeal(game);
+  advancePhase(game);
+  assert.equal(game.phase, 'discussion');
+  submitMove(game, players[0], game.phaseId, players[2].id);
+  assert.equal(game.phase, 'hunter');
+  assert.equal(game.winner, null);
+  submitMove(game, players[2], game.phaseId, players[1].id);
+  assert.equal(game.winner, 'village');
+});
+
+test('天神模式先公布自爆結果再入夜，沒有投票', () => {
+  const { game, narrator, role } = tableRoom(12, 'bear-white-wolf');
+  goTo(game, 'witch');
+  advancePhase(game);
+  advanceTable(game, narrator, game.phaseId);
+  assert.equal(game.phase, 'discussion');
+  const before = viewFor(game, narrator);
+  const [king, target] = [role('white-wolf-king'), role('seer')];
+  submitMove(game, king, game.phaseId, target.id);
+  assert.equal(game.phase, 'verdict');
+  assert.deepEqual(linesFor(before, viewFor(game, narrator)).map(({ text }) => text), [game.note]);
+  advanceTable(game, narrator, game.phaseId);
+  assert.equal(game.phase, 'night');
+  assert.equal(game.round, 2);
 });
