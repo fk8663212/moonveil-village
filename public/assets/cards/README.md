@@ -1,6 +1,6 @@
 # 霧月村角色卡面
 
-這八張卡面由內建 ImageGen 生成，統一輸出為 1024 × 1536 的直式 WebP。牌名已印在卡面底部。
+下表八張卡面由內建 ImageGen 生成，統一輸出為 1024 × 1536 的直式 WebP。牌名已印在卡面底部。
 
 | 角色 | 圖檔 |
 | --- | --- |
@@ -12,6 +12,50 @@
 | 獵人 | [hunter.webp](hunter.webp) |
 | 騎士 | [knight.webp](knight.webp) |
 | 愚者 | [fool.webp](fool.webp) |
+
+## 待補美術
+
+下面兩張目前是暫用卡面，只有簡單線條圖示，需要換成和其他卡片同風格的正式插畫。
+
+| 角色 | 要覆蓋的圖檔 | 風格參考 | 狀態 |
+| --- | --- | --- | --- |
+| 黑狼王 | [wolf-king.webp](wolf-king.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[wolf.webp](wolf.webp) | 待補 |
+| 禁言長老 | [silencer.webp](silencer.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[seer.webp](seer.webp) | 待補 |
+
+### 交付規格
+
+- 1024 × 1536 直式 WebP，檔案約 300–600 KB，不透明、滿版。
+- 直接覆蓋上表的同名檔案，不需要改程式。伺服器啟動時會讀取這些檔案，所以不能刪除或改名。
+- 牌框、松枝、月亮徽章、拱窗、牌名欄的位置和線條比照 `wolf-beauty.webp`。不要沿用暫用卡面的圖示。
+- 牌名印在卡面底部，必須是正確的繁體字，除此之外不能有其他文字。
+- 縮成手機上的小圖時，仍要一眼認得出角色，也要和狼人、預言家明顯不同。
+- 完成後重新啟動伺服器，在遊戲的身分牌上確認顯示正常，再把上表的狀態改成「完成」。
+
+### 共用提示
+
+附上 `wolf-beauty.webp` 當版型參考，再接上各角色的描述。
+
+```text
+Create one matching portrait 2:3 role card, 1024x1536, flat full-bleed artwork. Use the attached card as the locked layout reference: keep the charcoal paper grain, antique gold double border, corner pine sprigs, crescent medallion, arch and dark bottom title panel, with the same positions and line weights. Replace only the illustration inside the arch and the title. Mature matte gouache and finely engraved ink with visible printed grain, moonlit folk-horror mountain village, one large clear subject, restrained near-black shadows and silver highlights. No other text, logo, watermark, gore, mockup or outer margin.
+```
+
+### 黑狼王
+
+遊戲中的能力：和狼隊一起襲擊，出局時可以再帶走一人。
+
+```text
+Illustration: A towering black-furred werewolf king wearing a jagged, tarnished iron crown and a torn dark crimson royal mantle, three-quarter bust, one clawed hand raised as if to drag someone down with him. Ruined stone throne and moonlit fir forest behind. Near-black fur, silver rim light, deep wine red. Menacing, no gore. Clearly different from the ordinary werewolf card.
+Exact only text: “黑狼王”, three Traditional Chinese characters, large warm ivory Ming-style serif, centered in the bottom panel.
+```
+
+### 禁言長老
+
+遊戲中的能力：每晚選一個人，讓對方隔天不能發言。
+
+```text
+Illustration: A stern, elderly village elder in layered slate-blue ceremonial robes, raising one finger to closed lips in a gesture of silence, the other hand resting on a carved wooden staff with a small bell tied still by cord. Dim village council hall with candlelight and a moonlit window. Cool blue-gray and muted silver with faint amber light. Dignified, waist-up. No crystal orb, clearly different from the seer card.
+Exact only text: “禁言長老”, four Traditional Chinese characters, large warm ivory Ming-style serif, centered in the bottom panel with good side margins.
+```
 
 ## 生成提示
 

@@ -17,6 +17,7 @@ export const MODES = Object.freeze({
   'twelve-classic': { name: '十二人標準板', roles: { wolf: 4, seer: 1, witch: 1, hunter: 1, fool: 1, villager: 4 } },
   'wolf-beauty-knight': { name: '狼美人騎士', roles: { wolf: 3, 'wolf-beauty': 1, seer: 1, witch: 1, knight: 1, guard: 1, villager: 4 } },
   'gargoyle-gravekeeper': { name: '石像鬼守墓人', roles: { wolf: 3, gargoyle: 1, seer: 1, witch: 1, hunter: 1, gravekeeper: 1, villager: 4 } },
+  'wolf-king-silencer': { name: '黑狼王禁言長老', roles: { wolf: 3, 'wolf-king': 1, seer: 1, witch: 1, hunter: 1, silencer: 1, villager: 4 } },
   custom: { name: '自訂板子', minimum: MIN_PLAYERS, maximum: MAX_PLAYERS },
 });
 
@@ -137,6 +138,24 @@ export const ROLES = Object.freeze({
     color: 'teal',
     unique: true,
     description: '夜晚可得知上一個白天被投票放逐者的陣營。',
+  },
+  'wolf-king': {
+    name: '黑狼王',
+    faction: WOLF_FACTION,
+    card: '/assets/cards/wolf-king.webp',
+    icon: 'crown',
+    color: 'rose',
+    unique: true,
+    description: '每晚參與狼隊襲擊。因投票、毒藥或獵人反擊出局後，可指定一位存活玩家一起出局。',
+  },
+  silencer: {
+    name: '禁言長老',
+    faction: '村民陣營',
+    card: '/assets/cards/silencer.webp',
+    icon: 'mute',
+    color: 'sky',
+    unique: true,
+    description: '每晚可禁言一位其他玩家。對方隔天白天不能發言，但仍可投票。',
   },
 });
 

@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import {
   DISCUSSION_MODES, MESSAGE_LIMIT, MODES, NAME_LIMIT, PHASE_SECONDS, TABLE_SECONDS,
-  boardLimits, customRoleError, discussionError, isWolfRole, roleCounts,
+  ROLES, boardLimits, customRoleError, discussionError, isWolfRole, roleCounts,
 } from './public/rules.mjs';
 
 const CHANNELS = {
@@ -19,9 +19,11 @@ const CHANNELS = {
   finished: 'village',
 };
 
-const NIGHT_ROLES = new Set(['seer', 'guard']);
+const NIGHT_ROLES = new Set(['seer', 'guard', 'silencer']);
+// These roles may take another player with them when they are eliminated.
+const AVENGERS = new Set(['hunter', 'wolf-king']);
 // Face to face, roles open their eyes one at a time. The witch follows in her own phase.
-const TABLE_NIGHT = ['guard', 'wolf', 'wolf-beauty', 'gargoyle', 'gravekeeper', 'seer'];
+const TABLE_NIGHT = ['guard', 'wolf', 'wolf-beauty', 'gargoyle', 'gravekeeper', 'seer', 'silencer'];
 const TABLE_ADVANCE = new Set(['deal', 'dawn', 'verdict', 'discussion', 'tie-speech', 'last-words']);
 
 export class GameError extends Error {
@@ -63,6 +65,7 @@ export function createGame(code, table = false) {
     charmedPlayerId: null,
     exiledPlayerId: null,
     wolfVictimId: null,
+    silencedPlayerId: null,
     witchTurn: null,
     hunterTurn: null,
     lastWordsPlayerId: null,
@@ -114,6 +117,7 @@ export function addPlayer(game, input) {
     publicRole: false,
     visions: [],
     lastProtected: null,
+    lastSilenced: null,
     potions: null,
     lastMessageAt: 0,
   };
@@ -181,6 +185,20 @@ export function setMode(game, player, phaseId, mode, customRoles) {
   game.mode = mode;
   game.customRoles = mode === 'custom' ? { ...customRoles } : null;
   log(game, mode === 'custom' ? '房主套用了自訂角色配置。' : `房主切換為${name}。`, 'join');
+}
+
+// Seats start in join order. The host can match them to where everyone really sits.
+export function setSeats(game, player, phaseId, order) {
+  requireHost(game, player);
+  requirePhase(game, 'lobby', phaseId);
+  const seated = new Map(game.players.map((member) => [member.id, member]));
+  if (!Array.isArray(order) || order.length !== seated.size || new Set(order).size !== seated.size
+    || !order.every((id) => seated.has(id))) {
+    throw new GameError('座位名單剛剛有變動，請重新確認順序。');
+  }
+  if (game.players.every(({ id }, index) => id === order[index])) return;
+  game.players = order.map((id) => seated.get(id));
+  log(game, '房主調整了座位順序。', 'join');
 }
 
 export function setDiscussion(game, player, phaseId, mode, seconds, untimed = false) {
@@ -251,6 +269,7 @@ export function rematch(game, player, phaseId) {
     member.publicRole = false;
     member.visions = [];
     member.lastProtected = null;
+    member.lastSilenced = null;
     member.potions = null;
   }
   game.history = [];
@@ -262,6 +281,7 @@ export function rematch(game, player, phaseId) {
   game.deal = null;
   game.charmedPlayerId = null;
   game.exiledPlayerId = null;
+  game.silencedPlayerId = null;
   enterPhase(game, 'lobby');
   log(game, '新一局準備中。', 'join');
 }
@@ -464,6 +484,8 @@ export function viewFor(game, player) {
     runoffCandidateIds: game.runoffCandidateIds,
     voteHistory: game.voteHistory,
     lastWordsPlayerId: game.lastWordsPlayerId,
+    silencedPlayerId: game.silencedPlayerId,
+    avenger: game.hunterTurn ? { playerId: game.hunterTurn.playerId, role: game.hunterTurn.role } : null,
     players: game.players.map(({ id, seat, name, connected, alive, left, role, publicRole }) => ({
       id, seat, name, connected, alive, left,
       ...(game.phase === 'finished' || publicRole ? { role } : {}),
@@ -474,6 +496,7 @@ export function viewFor(game, player) {
       ready: game.phase === 'deal' && game.deal.ready.has(player.id),
       visions: role ? player.visions : [],
       lastProtected: role ? player.lastProtected : null,
+      lastSilenced: role ? player.lastSilenced : null,
       team: team.map(({ id }) => id),
       teamMoves: game.phase === 'night'
         ? team.filter(({ id }) => game.moves.has(id)).map(({ id }) => ({ id, targetId: game.moves.get(id) }))
@@ -533,7 +556,7 @@ function onlinePlayers(game) {
 }
 
 export function isPackWolf(role) {
-  return role === 'wolf' || role === 'wolf-beauty';
+  return role === 'wolf' || role === 'wolf-beauty' || role === 'wolf-king';
 }
 
 function canAttack(game, player) {
@@ -591,6 +614,7 @@ function eligibleTargets(game, player, kind) {
   const alive = game.players.filter(living);
   if (kind === 'wolf') return alive.filter((target) => target.id !== player.id && !isPackWolf(target.role));
   if (kind === 'guard') return alive.filter((target) => target.id !== player.lastProtected);
+  if (kind === 'silencer') return alive.filter(({ id }) => id !== player.id && id !== player.lastSilenced);
   if (kind === 'charm') return alive.filter(({ id }) => id !== player.id && id !== game.charmedPlayerId);
   if (kind === 'vote' && game.runoffCandidateIds) {
     return alive.filter(({ id }) => id !== player.id && game.runoffCandidateIds.includes(id));
@@ -603,6 +627,7 @@ function writableChannel(game, player) {
   if (game.phase === 'lobby' || game.phase === 'finished') return 'village';
   if (game.phase === 'last-words') return game.lastWordsPlayerId === player.id ? CHANNELS[game.phase] : null;
   if (!living(player) || (game.phase === 'night' && (!isPackWolf(player.role) || !player.roleRevealed))) return null;
+  if (game.silencedPlayerId === player.id) return null;
   if (game.speech && currentSpeakerId(game) !== player.id) return null;
   return CHANNELS[game.phase];
 }
@@ -696,7 +721,7 @@ function beginDiscussion(game) {
 }
 
 function startSpeechTurns(game, order) {
-  game.speech = { order, index: -1 };
+  game.speech = { order: order.filter((id) => id !== game.silencedPlayerId), index: -1 };
   nextSpeaker(game);
 }
 
@@ -745,6 +770,9 @@ function resolveNight(game) {
   const protectedId = guard ? game.moves.get(guard.id) ?? null : null;
   if (guard) guard.lastProtected = protectedId;
 
+  const silencer = game.players.find(({ role }) => role === 'silencer');
+  if (silencer) silencer.lastSilenced = game.moves.get(silencer.id) ?? null;
+
   const seer = alive.find(({ role }) => role === 'seer');
   const inspected = seer && alive.find(({ id }) => id === game.moves.get(seer.id));
   if (inspected && !game.turn) recordVision(game, seer, inspected);
@@ -787,6 +815,12 @@ function finishNight(game, attackedId, poisonedId = null) {
   const names = victims.map(({ name }) => name);
   if (charmed) names.push(charmed.name);
   game.note = names.length ? `昨夜，${names.join('、')} 出局。` : '昨夜是平安夜，沒有人出局。';
+  const silencer = game.players.find(({ role }) => role === 'silencer');
+  const silenced = game.players.find((player) => player.id === silencer?.lastSilenced && living(player));
+  if (silenced) {
+    game.silencedPlayerId = silenced.id;
+    game.note += ` ${silenced.name} 今天被禁言。`;
+  }
   log(game, `第 ${game.round} 天。${game.note}`, victims.length ? 'out' : 'day');
   announce(game, 'dawn', () => finishElimination(game, victims.filter(({ left }) => !left), 'discussion'));
 }
@@ -864,29 +898,31 @@ function eliminateCharmedPlayer(game, victims) {
 }
 
 function finishElimination(game, victims, nextPhase) {
-  const hunter = victims.find(({ role }) => role === 'hunter');
-  if (hunter) {
-    game.hunterTurn = { playerId: hunter.id, nextPhase };
+  const [avenger, ...waiting] = victims.filter(({ role, left }) => AVENGERS.has(role) && !left);
+  if (avenger) {
+    game.hunterTurn = { playerId: avenger.id, role: avenger.role, waiting, nextPhase };
     enterPhase(game, 'hunter');
-    log(game, `獵人 ${hunter.name} 可以反擊。`, 'hunter');
+    log(game, `${ROLES[avenger.role].name} ${avenger.name} 可以反擊。`, 'hunter');
     return;
   }
   continueGame(game, nextPhase);
 }
 
 function resolveHunter(game) {
-  const { playerId, nextPhase } = game.hunterTurn;
+  const { playerId, role, waiting, nextPhase } = game.hunterTurn;
+  const { name } = ROLES[role];
   const target = game.players.find((player) => player.id === game.moves.get(playerId) && living(player));
   if (target) {
     target.alive = false;
     const charmed = eliminateCharmedPlayer(game, [target]);
-    const result = `獵人反擊，${target.name} 出局。${charmed ? ` ${charmed.name} 隨狼美人出局。` : ''}`;
+    const result = `${name}反擊，${target.name} 出局。${charmed ? ` ${charmed.name} 隨狼美人出局。` : ''}`;
     game.note += ` ${result}`;
     log(game, result, 'out');
   } else {
-    log(game, '獵人放棄反擊。', 'hunter');
+    log(game, `${name}放棄反擊。`, 'hunter');
   }
-  continueGame(game, nextPhase);
+  // The player just shot may be able to strike back too.
+  finishElimination(game, target ? [...waiting, target] : waiting, nextPhase);
 }
 
 function beginNight(game) {
@@ -896,6 +932,7 @@ function beginNight(game) {
     gravekeeper.visions.push({ round: game.round - 1, name: exiled.name, wolf: isWolfRole(exiled.role) });
   }
   game.exiledPlayerId = null;
+  game.silencedPlayerId = null;
   enterPhase(game, 'night');
   if (game.narrator) {
     const roles = new Set(game.players.map(({ role }) => role));

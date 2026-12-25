@@ -22,6 +22,7 @@ const actionText = {
   inspect: ['選擇一位其他玩家，查驗對方的確切身分。', '確認查驗', '跳過查驗'],
   seer: ['選擇一位其他玩家查驗。', '確認查驗', '跳過'],
   guard: ['選擇一位玩家保護。可保護自己，同一人須隔夜才能再守。', '確認保護', '跳過'],
+  silencer: ['選擇一位其他玩家，對方明天白天不能發言。不能連續兩晚選同一人。', '確認禁言', '不禁言'],
   vote: ['選擇一位其他玩家投票放逐。', '確認投票', '棄票'],
   runoff: ['從平票候選人中選一位，或選擇棄票。', '確認重投', '棄票'],
   hunter: ['選擇一位存活玩家一起出局，或放棄反擊。', '確認反擊', '放棄反擊'],
@@ -52,6 +53,7 @@ let toastTimer;
 let soundOn = getStorage('localStorage', soundKey) !== 'off';
 let warningPhase = null;
 let peeking = false;
+let seatOrder = [];
 let lastByteAt = 0;
 let retryDelay = 500;
 let dropStream = () => {};
@@ -161,6 +163,17 @@ document.addEventListener('click', (event) => {
       break;
     case 'pick-discussion':
       showDiscussionPicker();
+      break;
+    case 'pick-seats':
+      showSeatPicker();
+      break;
+    case 'order-seat':
+      seatOrder = seatOrder.includes(target) ? seatOrder.filter((id) => id !== target) : [...seatOrder, target];
+      updateSeatPicker();
+      break;
+    case 'clear-seats':
+      seatOrder = [];
+      updateSeatPicker();
       break;
     case 'reveal-role':
       sendAction('reveal-role', { dealId: room.dealId });
@@ -447,7 +460,7 @@ function applySnapshot(snapshot) {
   if (snapshot.phase === 'deal' && room?.dealId === snapshot.dealId && !room.you.role && snapshot.you.role) animateFlip = true;
   if (room?.phase !== snapshot.phase || room.nightStep !== snapshot.nightStep) peeking = false;
   if (!room || room.phase !== snapshot.phase || room.round !== snapshot.round
-    || room.speech?.playerId !== snapshot.speech?.playerId || room.dealId !== snapshot.dealId || room.nightStep !== snapshot.nightStep) {
+    || room.speech?.playerId !== snapshot.speech?.playerId || room.avenger?.playerId !== snapshot.avenger?.playerId || room.dealId !== snapshot.dealId || room.nightStep !== snapshot.nightStep) {
     targetDraft = undefined;
     activeMove = 'move';
     const speaking = snapshot.speech?.playerId === snapshot.you.id || snapshot.lastWordsPlayerId === snapshot.you.id;
@@ -497,7 +510,7 @@ async function sendAction(type, additional = {}) {
   if (!session || actionPending || (!connected && type !== 'leave')) return;
   const current = session;
   const phaseId = room.phaseId;
-  const formId = { 'set-mode': 'board-form', 'set-discussion': 'discussion-form' }[type];
+  const formId = { 'set-mode': 'board-form', 'set-discussion': 'discussion-form', 'set-seats': 'seats-form' }[type];
   const form = formId ? $(formId) : null;
   actionPending = true;
   renderRoom();
@@ -586,6 +599,7 @@ function renderRoom() {
   </div>`);
   updateBoardPicker();
   updateDiscussionPicker();
+  updateSeatPicker();
 
   $('room').classList.toggle('narrating', narrating);
   document.querySelector('.room-side').hidden = narrating;
@@ -655,6 +669,7 @@ function phaseMarkup({ host, online, me, disabled, limits }) {
           ${host ? command('pick-board', '角色配置', 'cards', '', disabled) : ''}</div>
         <div class="lobby-setting"><div><span>白天討論</span><strong>${DISCUSSION_MODES[discussion.mode].name}</strong><span>${duration}</span></div>
           ${host ? command('pick-discussion', '討論設定', 'message', '', disabled) : ''}</div>
+        ${host ? seatSetting(disabled) : ''}
       </div>
       <div class="phase-bottom"><small>${online} / ${maximum} 人在線 · ${requirement}</small>
       ${host ? command('start', '開始遊戲', 'arrow-right', 'primary', disabled || !ready) : `<small>等待${atTable() ? '主機' : '房主'}開始</small>`}</div>`;
@@ -700,7 +715,8 @@ function phaseMarkup({ host, online, me, disabled, limits }) {
   }
   if (room.phase === 'hunter') {
     const canAct = room.you.action?.kind === 'hunter';
-    return `${phaseHeading('bow', 'amber', '獵人反擊', canAct ? actionText.hunter[0] : facedown || '等待獵人決定是否反擊。', timer)}
+    const { name, icon: symbol, color } = ROLES[room.avenger.role];
+    return `${phaseHeading(symbol, color, `${name}反擊`, canAct ? actionText.hunter[0] : facedown || `等待${name}決定是否反擊。`, timer)}
       <p class="phase-detail">${html(room.note)}</p>`;
   }
   if (room.phase === 'last-words') {
@@ -720,7 +736,7 @@ function phaseMarkup({ host, online, me, disabled, limits }) {
     const turn = room.speech;
     const speaking = turn?.playerId === room.you.id;
     const title = tieSpeech ? '平票發言' : turn ? '輪流發言' : '討論';
-    let subtitle = spectator || prompt;
+    let subtitle = spectator || (room.silencedPlayerId === room.you.id ? '你今天被禁言，不能發言，但仍可投票。' : prompt);
     if (turn) subtitle = speaking ? '輪到你發言。講完後可以提前交棒。' : `輪到 ${html(playerById(turn.playerId)?.name)} 發言。`;
     let progress = untimed ? `由${table ? '主機' : '房主'}決定何時開始投票` : '倒數結束後會自動開始投票';
     if (turn) progress = `第 ${turn.number} / ${turn.total} 位 · ${untimed ? `發言者或${table ? '主機' : '房主'}可換下一位` : '時間到自動交棒'}`;
@@ -801,6 +817,7 @@ function stageMarkup({ online, alive, disabled, limits }) {
         <div class="lobby-settings">
           <div class="lobby-setting"><div><span>本局板子</span><strong>${MODES[room.mode].name}</strong></div>${command('pick-board', '角色配置', 'cards', '', disabled)}</div>
           <div class="lobby-setting"><div><span>白天討論</span><strong>${DISCUSSION_MODES[talk].name}</strong><span>${duration}</span></div>${command('pick-discussion', '討論設定', 'message', '', disabled)}</div>
+          ${seatSetting(disabled)}
         </div>
         <div class="phase-bottom"><small>${online} 人在線 · ${minimum === maximum ? `需要 ${minimum} 人` : `需要 ${minimum}–${maximum} 人`}</small>
           <div class="phase-actions">${command('test-voice', '試聽語音', 'bell')}${command('start', '開始遊戲', 'arrow-right', 'primary', disabled || !ready)}</div></div>
@@ -846,7 +863,7 @@ function stageMarkup({ online, alive, disabled, limits }) {
     actions = next('結束遺言');
   } else if (phase === 'hunter') {
     steps = [];
-    title = '獵人請決定是否反擊';
+    title = `${ROLES[room.avenger.role].name}請決定是否反擊`;
     detail = html(room.note);
   } else {
     steps = [];
@@ -958,6 +975,44 @@ function showDiscussionPicker() {
     sendAction('set-discussion', { mode: select.value, seconds: untimed ? discussion.seconds : input.valueAsNumber, untimed });
   });
   updateDiscussionPicker();
+}
+
+function seatSetting(disabled) {
+  return `<div class="lobby-setting"><div><span>座位順序</span><strong>照實際座位排</strong><span>決定發言順序</span></div>
+    ${command('pick-seats', '調整座位', 'users', '', disabled || room.players.length < 2)}</div>`;
+}
+
+function showSeatPicker() {
+  seatOrder = [];
+  showDialog('調整座位', `<form id="seats-form" class="settings-form">
+    <p>從任何一位開始，照實際坐的方向依序點每個人。再點一次可取消。</p>
+    <div id="seat-order" class="seat-order"></div>
+    <p class="form-error" role="alert" data-settings-error hidden></p>
+    <div id="seat-order-actions" class="dialog-actions"></div>
+    </form>`);
+  $('seats-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (seatOrder.length === room.players.length) sendAction('set-seats', { order: seatOrder });
+  });
+  updateSeatPicker();
+}
+
+function updateSeatPicker() {
+  if (!$('dialog').open || !$('seats-form')) return;
+  if (room.phase !== 'lobby' || room.hostId !== room.you.id) {
+    $('dialog').close();
+    return;
+  }
+  seatOrder = seatOrder.filter(playerById);
+  const { players } = room;
+  patch($('seat-order'), players.map(({ id, name }) => {
+    const position = seatOrder.indexOf(id) + 1;
+    return `<button class="button" type="button" data-command="order-seat" data-target="${id}" data-focus="order-${id}" aria-pressed="${position > 0}">
+      <span class="seat-number">${position || '·'}</span><bdi>${html(name)}</bdi></button>`;
+  }).join(''));
+  const missing = players.length - seatOrder.length;
+  patch($('seat-order-actions'), `${command('clear-seats', '重排', 'refresh', 'quiet', !seatOrder.length)}
+    <button class="button primary" type="submit" data-focus="seats-apply"${missing || !connected || actionPending ? ' disabled' : ''}>${icon('check')}${missing ? `還有 ${missing} 人` : '套用座位'}</button>`);
 }
 
 function updateDiscussionPicker() {
@@ -1093,6 +1148,7 @@ function seatsMarkup({ online, alive, disabled, limits }) {
       <span class="seat-status"><i class="dot${player.connected && !out ? ' online' : ''}"></i>${status}${player.id === you.id ? ' · 你' : ''}
       ${revealed ? `<span class="badge ${ROLES[revealed].color}">${ROLES[revealed].name}</span>` : ''}
       ${speaking ? `<span class="badge violet">${lastWords ? '遺言中' : '發言中'}</span>` : ''}
+      ${!out && room.silencedPlayerId === player.id ? '<span class="badge sky">今天禁言</span>' : ''}
       ${candidate ? '<span class="badge gold">平票候選</span>' : ''}
       ${wolfVotes ? `<span class="badge rose">${wolfVotes} 張狼票</span>` : ''}
       ${wolfDraftCount ? `<span class="badge violet">${wolfDraftCount} 人暫選</span>` : ''}</span>
@@ -1190,6 +1246,8 @@ function identityMarkup(disabled) {
   if (charmed) lines.push(`上一夜魅惑 <strong>${html(charmed.name)}</strong>`);
   const protectedPlayer = playerById(you.lastProtected);
   if (protectedPlayer) lines.push(`上一夜守護 <strong>${html(protectedPlayer.name)}</strong>`);
+  const silenced = playerById(you.lastSilenced);
+  if (silenced) lines.push(`上一次禁言 <strong>${html(silenced.name)}</strong>`);
   if (you.potions) lines.push(`<strong>解藥 × ${Number(you.potions.save)}</strong> · <strong>毒藥 × ${Number(you.potions.poison)}</strong>`);
   const publicRole = playerById(you.id)?.role;
   if (room.phase !== 'finished' && publicRole === 'knight') lines.push('決鬥能力已使用。');
@@ -1239,6 +1297,7 @@ function renderChat() {
   let message = '這個頻道目前只能閱讀。';
   if (activeChannel === 'history') message = '重要事件會記在這裡。';
   else if (room.pausedRemainingMs !== null) message = '遊戲暫停中，發言已暫停。';
+  else if (activeChannel === 'village' && room.silencedPlayerId === room.you.id && playerById(room.you.id)?.alive) message = '你今天被禁言，不能發言，但仍可投票。';
   else if (activeChannel === 'village' && room.lastWordsPlayerId) message = '遺言時間只開放被放逐的玩家發言。';
   else if (activeChannel === 'village' && room.phase === 'tie-speech') message = '平票候選人正在依序發言。';
   else if (activeChannel === 'village' && room.speech && playerById(room.you.id)?.alive) message = '輪到你的座位時即可發言。';
@@ -1283,6 +1342,9 @@ function showRules() {
       <li><strong>獵人反擊 · ${PHASE_SECONDS.hunter} 秒</strong>因狼襲、毒藥或投票出局的獵人可帶走一位存活玩家，或放棄反擊。反擊結算後才判定勝負。</li>
       <li><strong>狼美人</strong>夜間可分別提交襲擊和魅惑。同一人須隔夜才能再魅惑。狼美人因放逐、毒藥或獵人反擊出局時，魅惑對象也會出局。若狼美人在決鬥中敗給騎士，魅惑對象留在場上。</li>
       <li><strong>石像鬼與守墓人</strong>石像鬼每晚私下查驗一人的身分，其餘狼人出局後接手襲擊。守墓人從第二晚開始，會私下得知上一個白天被投票放逐者的陣營。</li>
+      <li><strong>黑狼王</strong>和狼隊一起襲擊。因投票、毒藥或獵人反擊出局時，可像獵人一樣帶走一位存活玩家。若黑狼王帶走獵人，獵人也能再反擊。在騎士決鬥中出局則不能反擊。</li>
+      <li><strong>禁言長老</strong>每晚可選一位其他玩家，不能連續兩晚選同一人。天亮時會公布誰被禁言。對方當天的討論和平票發言都會跳過，但仍可投票，被放逐時也能留遺言。</li>
+      <li><strong>座位順序</strong>預設是加入房間的順序。房主可在大廳按「調整座位」，照實際坐的方向依序點每個人。</li>
       <li><strong>暫停遊戲</strong>房主可暫停對局。倒數、行動和聊天會一起暫停，繼續後接著原本的階段。</li>
       <li><strong>勝利條件</strong>所有狼人出局時，村民陣營獲勝。存活的狼人數達到村民陣營人數時，狼人獲勝。出局後可繼續旁觀。</li>
     </ol>`);
