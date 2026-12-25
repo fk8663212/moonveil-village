@@ -27,7 +27,10 @@ const actionText = {
   runoff: ['從平票候選人中選一位，或選擇棄票。', '確認重投', '棄票'],
   hunter: ['選擇一位存活玩家一起出局，或放棄反擊。', '確認反擊', '放棄反擊'],
   knight: ['你可以在討論時選擇一位玩家決鬥。本局限一次。', '確認決鬥'],
+  explode: ['你可以在討論時自爆，帶走一位玩家並直接入夜。送出後不能取消。', '確認自爆'],
 };
+// Day skills are used openly, but offering one would give the role away.
+const daySkills = ['knight', 'explode'];
 const activityIcons = {
   join: 'users', deal: 'cards', night: 'moon', day: 'sun', out: 'flag', vote: 'vote', hunter: 'bow',
   pause: 'pause', resume: 'play', win: 'crown',
@@ -731,7 +734,7 @@ function phaseMarkup({ host, online, me, disabled, limits }) {
   }
   const tieSpeech = room.phase === 'tie-speech';
   if (room.phase === 'discussion' || tieSpeech) {
-    const prompt = room.you.action?.kind === 'knight' && !isCovered() ? actionText.knight[0]
+    const prompt = daySkills.includes(room.you.action?.kind) && !isCovered() ? actionText[room.you.action.kind][0]
       : table ? '討論今天要放逐誰。' : '在村莊廣場分享線索，討論今天要放逐誰。';
     const turn = room.speech;
     const speaking = turn?.playerId === room.you.id;
@@ -978,7 +981,9 @@ function showDiscussionPicker() {
 }
 
 function seatSetting(disabled) {
-  return `<div class="lobby-setting"><div><span>座位順序</span><strong>照實際座位排</strong><span>決定發言順序</span></div>
+  const { roles } = MODES[room.mode];
+  const bear = (room.customRoles ?? roles)?.['bear-tamer'];
+  return `<div class="lobby-setting"><div><span>座位順序</span><strong>照實際座位排</strong><span>決定發言順序${bear ? '和馴熊師的鄰座' : ''}</span></div>
     ${command('pick-seats', '調整座位', 'users', '', disabled || room.players.length < 2)}</div>`;
 }
 
@@ -1106,7 +1111,7 @@ function seatsMarkup({ online, alive, disabled, limits }) {
   const offered = selectedAction(you);
   // At the table an inspection shows its result at once, so it cannot be changed.
   const locked = atTable() && offered?.submitted && ['seer', 'inspect'].includes(offered.kind);
-  const action = locked || (covered && offered?.kind === 'knight') ? null : offered;
+  const action = locked || (covered && daySkills.includes(offered?.kind)) ? null : offered;
   const chosen = draftTarget(you) ?? action?.targetId;
   const showWolfBallots = phase === 'night' && you.team.length > 0;
   const wolfBallots = new Map();
@@ -1248,6 +1253,12 @@ function identityMarkup(disabled) {
   if (protectedPlayer) lines.push(`上一夜守護 <strong>${html(protectedPlayer.name)}</strong>`);
   const silenced = playerById(you.lastSilenced);
   if (silenced) lines.push(`上一次禁言 <strong>${html(silenced.name)}</strong>`);
+  if (you.role === 'bear-tamer' && playerById(you.id).alive && room.phase !== 'finished') {
+    const circle = room.players.filter(({ alive, left }) => alive && !left);
+    const seat = circle.findIndex(({ id }) => id === you.id);
+    const neighbours = [circle.at(seat - 1), circle[(seat + 1) % circle.length]];
+    lines.push(`目前的左右鄰座 <strong>${neighbours.map(({ name }) => html(name)).join('、')}</strong>`);
+  }
   if (you.potions) lines.push(`<strong>解藥 × ${Number(you.potions.save)}</strong> · <strong>毒藥 × ${Number(you.potions.poison)}</strong>`);
   const publicRole = playerById(you.id)?.role;
   if (room.phase !== 'finished' && publicRole === 'knight') lines.push('決鬥能力已使用。');
@@ -1344,6 +1355,8 @@ function showRules() {
       <li><strong>石像鬼與守墓人</strong>石像鬼每晚私下查驗一人的身分，其餘狼人出局後接手襲擊。守墓人從第二晚開始，會私下得知上一個白天被投票放逐者的陣營。</li>
       <li><strong>黑狼王</strong>和狼隊一起襲擊。因投票、毒藥或獵人反擊出局時，可像獵人一樣帶走一位存活玩家。若黑狼王帶走獵人，獵人也能再反擊。在騎士決鬥中出局則不能反擊。</li>
       <li><strong>禁言長老</strong>每晚可選一位其他玩家，不能連續兩晚選同一人。天亮時會公布誰被禁言。對方當天的討論和平票發言都會跳過，但仍可投票，被放逐時也能留遺言。</li>
+      <li><strong>白狼王</strong>和狼隊一起襲擊。白天討論時可以自爆，帶走一位狼隊以外的玩家，當天不投票，直接入夜。被帶走的獵人仍可反擊。因投票、毒藥或反擊出局時不能帶人。</li>
+      <li><strong>馴熊師</strong>每天天亮時，若左右兩側最近的存活玩家中有狼人，熊就會咆哮。結果每天公開，但不會說誰是馴熊師。馴熊師出局後，熊不再咆哮。這個角色看座位，開局前請先確認座位順序。</li>
       <li><strong>座位順序</strong>預設是加入房間的順序。房主可在大廳按「調整座位」，照實際坐的方向依序點每個人。</li>
       <li><strong>暫停遊戲</strong>房主可暫停對局。倒數、行動和聊天會一起暫停，繼續後接著原本的階段。</li>
       <li><strong>勝利條件</strong>所有狼人出局時，村民陣營獲勝。存活的狼人數達到村民陣營人數時，狼人獲勝。出局後可繼續旁觀。</li>

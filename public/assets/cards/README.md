@@ -15,12 +15,14 @@
 
 ## 待補美術
 
-下表記錄兩張正式卡面的風格參考與交付狀態。
+狀態為「待補」的卡面目前是暫用圖，只有簡單線條圖示，需要換成和其他卡片同風格的正式插畫。
 
 | 角色 | 要覆蓋的圖檔 | 風格參考 | 狀態 |
 | --- | --- | --- | --- |
 | 黑狼王 | [wolf-king.webp](wolf-king.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[wolf.webp](wolf.webp) | 完成 |
 | 禁言長老 | [silencer.webp](silencer.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[seer.webp](seer.webp) | 完成 |
+| 白狼王 | [white-wolf-king.webp](white-wolf-king.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[wolf-king.webp](wolf-king.webp) | 待補 |
+| 馴熊師 | [bear-tamer.webp](bear-tamer.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[hunter.webp](hunter.webp) | 待補 |
 
 ### 交付規格
 
@@ -28,7 +30,7 @@
 - 直接覆蓋上表的同名檔案，不需要改程式。伺服器啟動時會讀取這些檔案，所以不能刪除或改名。
 - 牌框、松枝、月亮徽章、拱窗、牌名欄的位置和線條比照 `wolf-beauty.webp`。不要沿用暫用卡面的圖示。
 - 牌名印在卡面底部，必須是正確的繁體字，除此之外不能有其他文字。
-- 縮成手機上的小圖時，仍要一眼認得出角色，也要和狼人、預言家明顯不同。
+- 縮成手機上的小圖時，仍要一眼認得出角色，也要和風格參考裡的角色明顯不同。
 - 完成後重新啟動伺服器，在遊戲的身分牌上確認顯示正常，再把上表的狀態改成「完成」。
 
 ### 共用提示
@@ -55,6 +57,24 @@ Exact only text: “黑狼王”, three Traditional Chinese characters, large wa
 ```text
 Illustration: A stern, elderly village elder in layered slate-blue ceremonial robes, raising one finger to closed lips in a gesture of silence, the other hand resting on a carved wooden staff with a small bell tied still by cord. Dim village council hall with candlelight and a moonlit window. Cool blue-gray and muted silver with faint amber light. Dignified, waist-up. No crystal orb, clearly different from the seer card.
 Exact only text: “禁言長老”, four Traditional Chinese characters, large warm ivory Ming-style serif, centered in the bottom panel with good side margins.
+```
+
+### 白狼王
+
+遊戲中的能力：和狼隊一起襲擊，白天可以自爆並帶走一人。
+
+```text
+Illustration: A gaunt, majestic white-furred werewolf king in broad pale daylight mist at the edge of the village square, throwing off a torn ivory and ash-gray human disguise cloak to reveal himself, jaws parted in a defiant roar, both clawed arms spread wide. A slender broken silver crown, pale ice-blue eyes, cold dawn light with a fading moon behind bare trees and village roofs. White, bone and ash gray with a few dark crimson accents. Explosive energy, no gore. Clearly different from the black-furred, crimson-mantled Wolf King card.
+Exact only text: “白狼王”, three Traditional Chinese characters, large warm ivory Ming-style serif, centered in the bottom panel.
+```
+
+### 馴熊師
+
+遊戲中的能力：天亮時，左右鄰座有狼人，熊就會咆哮。
+
+```text
+Illustration: A calm, weathered adult bear tamer in a heavy fur-trimmed brown wool coat, one hand resting on the neck of a huge brown bear standing close beside them, the other holding a loose rope and a small wooden flute. The bear lifts its head and growls toward the misty village street, breath visible in the cold dawn. Timber houses and pines behind, low amber sunrise through blue fog. Deep umber, honey and slate. Tamer and bear read as one strong silhouette. No bow, clearly different from the hunter card.
+Exact only text: “馴熊師”, three Traditional Chinese characters, large warm ivory Ming-style serif, centered in the bottom panel.
 ```
 
 ## 生成提示

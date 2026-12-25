@@ -18,6 +18,7 @@ export const MODES = Object.freeze({
   'wolf-beauty-knight': { name: '狼美人騎士', roles: { wolf: 3, 'wolf-beauty': 1, seer: 1, witch: 1, knight: 1, guard: 1, villager: 4 } },
   'gargoyle-gravekeeper': { name: '石像鬼守墓人', roles: { wolf: 3, gargoyle: 1, seer: 1, witch: 1, hunter: 1, gravekeeper: 1, villager: 4 } },
   'wolf-king-silencer': { name: '黑狼王禁言長老', roles: { wolf: 3, 'wolf-king': 1, seer: 1, witch: 1, hunter: 1, silencer: 1, villager: 4 } },
+  'bear-white-wolf': { name: '馴熊師白狼王', roles: { wolf: 3, 'white-wolf-king': 1, seer: 1, witch: 1, guard: 1, 'bear-tamer': 1, villager: 4 } },
   custom: { name: '自訂板子', minimum: MIN_PLAYERS, maximum: MAX_PLAYERS },
 });
 
@@ -156,6 +157,24 @@ export const ROLES = Object.freeze({
     color: 'sky',
     unique: true,
     description: '每晚可禁言一位其他玩家。對方隔天白天不能發言，但仍可投票。',
+  },
+  'white-wolf-king': {
+    name: '白狼王',
+    faction: WOLF_FACTION,
+    card: '/assets/cards/white-wolf-king.webp',
+    icon: 'burst',
+    color: 'rose',
+    unique: true,
+    description: '每晚參與狼隊襲擊。白天討論時可自爆並帶走一位玩家，當天不投票，直接進入夜晚。',
+  },
+  'bear-tamer': {
+    name: '馴熊師',
+    faction: '村民陣營',
+    card: '/assets/cards/bear-tamer.webp',
+    icon: 'paw',
+    color: 'amber',
+    unique: true,
+    description: '天亮時，若左右兩側最近的存活玩家中有狼人，熊就會咆哮，所有人都會知道。',
   },
 });
 
