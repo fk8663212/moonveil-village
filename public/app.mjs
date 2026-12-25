@@ -973,10 +973,10 @@ function updateDiscussionPicker() {
   const untimed = $('discussion-untimed').checked;
   $('discussion-time').hidden = untimed;
   const timedHint = turns
-    ? '依座位順序發言。時間到或按下「發言完畢」就會交棒。'
+    ? '依座位順序發言，從昨夜被狼殺死者的下一位開始。時間到或按下「發言完畢」就會交棒。'
     : '所有存活玩家一起討論，倒數結束就會開始投票。';
   const untimedHint = turns
-    ? '依座位順序發言，由發言者或房主換下一位。平票發言和遺言也不限時。'
+    ? '依座位順序發言，從昨夜被狼殺死者的下一位開始，由發言者或房主換下一位。平票發言和遺言也不限時。'
     : '所有存活玩家一起討論，由房主開始投票。平票發言和遺言也不限時。';
   $('discussion-hint').textContent = untimed ? untimedHint : timedHint;
   const error = untimed ? '' : discussionError(mode, $('discussion-seconds').valueAsNumber);
@@ -1274,7 +1274,7 @@ function showRules() {
       <li><strong>發牌 · ${PHASE_SECONDS.deal} 秒</strong>開局後翻開身分牌，再按「我準備好了」。全員準備好或倒數結束時進入第一夜，之後也可以到「你的身分」補翻。</li>
       <li><strong>夜晚 · ${PHASE_SECONDS.night} 秒</strong>狼隊點選座位就能同步暫選，確認襲擊後才計票。最高票是襲擊目標，並列時隨機選一位。沒有襲擊票時，狼隊不襲擊。預言家可查驗陣營。守衛可保護自己或其他人，同一人須隔夜才能再守。</li>
       <li><strong>女巫用藥 · ${PHASE_SECONDS.witch} 秒</strong>每局有一瓶解藥和一瓶毒藥，每晚可用一瓶。解藥能救狼隊當晚的襲擊目標，包含自己。毒藥能讓一位其他存活玩家出局。</li>
-      <li><strong>白天討論</strong>房主可在大廳調整討論方式和倒數。自由討論開放給所有存活玩家。輪流發言依座位順序進行，發言者可提前交棒，最後一位講完就進入投票。面對面玩時可勾選「發言不限時」，討論、平票發言和遺言都不倒數，由發言者或房主推進。</li>
+      <li><strong>白天討論</strong>房主可在大廳調整討論方式和倒數。自由討論開放給所有存活玩家。輪流發言依座位順序進行，從昨夜被狼殺死者的下一位開始，沒有人被狼殺死時從第一個座位開始。發言者可提前交棒，最後一位講完就進入投票。面對面玩時可勾選「發言不限時」，討論、平票發言和遺言都不倒數，由發言者或房主推進。</li>
       <li><strong>白天投票 · ${PHASE_SECONDS.vote} 秒</strong>最高票者出局。若最高票平手，候選人按座位各發言一次，接著只針對他們重投一輪。重投再平手或投票無有效票時無人出局。兩輪票型都可在「投票紀錄」查看。</li>
       <li><strong>平票發言</strong>自由討論局每人 ${PHASE_SECONDS['tie-speech']} 秒，輪流發言局使用房主設定的每人時間。候選人可按「發言完畢」提前交棒。</li>
       <li><strong>放逐遺言 · ${PHASE_SECONDS['last-words']} 秒</strong>被放逐的玩家可在村莊廣場留下遺言，並按「遺言完畢」提前結束。若是獵人，遺言結束後才進入反擊。</li>

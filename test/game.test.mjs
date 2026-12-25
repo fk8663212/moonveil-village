@@ -1159,3 +1159,37 @@ test('旁白依序唸出閉眼、睜眼和結果，不重複已公布的內容',
   const spoken = say(() => submitMove(game, hunter, game.phaseId, target.id));
   assert.equal(spoken[0], `獵人反擊，${target.name} 出局。`);
 });
+
+test('輪流發言從昨夜被狼殺死者的下一位開始，沒有狼刀時從第一個座位開始', () => {
+  const night = (attack, poison = null, save = false) => {
+    const { game, players, host } = makeRoom(9);
+    setMode(game, host, game.phaseId, 'nine-classic');
+    setDiscussion(game, host, game.phaseId, 'turns', 30);
+    startGame(game, host, game.phaseId);
+    const roles = ['villager', 'wolf', 'wolf', 'witch', 'villager', 'wolf', 'seer', 'hunter', 'villager'];
+    players.forEach((player, seat) => {
+      player.role = roles[seat];
+      player.potions = player.role === 'witch' ? { save: true, poison: true } : null;
+    });
+    finishDeal(game);
+    if (attack !== null) submitMove(game, players[1], game.phaseId, players[attack].id);
+    advancePhase(game);
+    if (save) submitPotion(game, players[3], game.phaseId, 'save');
+    if (poison !== null) submitPotion(game, players[3], game.phaseId, 'poison', players[poison].id);
+    advancePhase(game);
+    return { game, players };
+  };
+  const order = ({ game, players }) => game.speech.order.map((id) => players.findIndex((player) => player.id === id));
+
+  assert.deepEqual(order(night(4)), [5, 6, 7, 8, 0, 1, 2, 3]);
+  assert.deepEqual(order(night(8)), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(order(night(4, 5)), [6, 7, 8, 0, 1, 2, 3]);
+  assert.deepEqual(order(night(4, 0)), [5, 6, 7, 8, 1, 2, 3]);
+  assert.deepEqual(order(night(null, 4)), [0, 1, 2, 3, 5, 6, 7, 8]);
+  assert.deepEqual(order(night(4, null, true)), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+
+  const shot = night(7);
+  assert.equal(shot.game.phase, 'hunter');
+  submitMove(shot.game, shot.players[7], shot.game.phaseId, shot.players[8].id);
+  assert.deepEqual(order(shot), [0, 1, 2, 3, 4, 5, 6]);
+});

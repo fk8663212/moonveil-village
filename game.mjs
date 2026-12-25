@@ -62,6 +62,7 @@ export function createGame(code, table = false) {
     nightSkillMoves: new Map(),
     charmedPlayerId: null,
     exiledPlayerId: null,
+    wolfVictimId: null,
     witchTurn: null,
     hunterTurn: null,
     lastWordsPlayerId: null,
@@ -688,7 +689,10 @@ function beginDiscussion(game) {
     enterPhase(game, 'discussion', game.discussion.untimed ? null : game.discussion.seconds);
     return;
   }
-  startSpeechTurns(game, game.players.filter(living).map(({ id }) => id));
+  // Seats run in join order. Speech starts beside last night's wolf victim and goes around the table.
+  const start = game.players.findIndex(({ id }) => id === game.wolfVictimId) + 1;
+  const seats = [...game.players.slice(start), ...game.players.slice(0, start)];
+  startSpeechTurns(game, seats.filter(living).map(({ id }) => id));
 }
 
 function startSpeechTurns(game, order) {
@@ -759,23 +763,25 @@ function resolveNight(game) {
     if (game.turn) openTurn(game);
     return;
   }
-  finishNight(game, [attackedId]);
+  finishNight(game, attackedId);
 }
 
 function resolveWitch(game) {
   const { attackedId, choice } = game.witchTurn;
   const witch = game.players.find((player) => player.role === 'witch' && living(player));
   if (!choice || !witch || choice.potion === 'skip') {
-    finishNight(game, [attackedId]);
+    finishNight(game, attackedId);
     return;
   }
 
   witch.potions[choice.potion] = false;
-  finishNight(game, choice.potion === 'save' ? [] : [attackedId, choice.targetId]);
+  if (choice.potion === 'save') finishNight(game, null);
+  else finishNight(game, attackedId, choice.targetId);
 }
 
-function finishNight(game, targets) {
-  const victims = game.players.filter((player) => living(player) && targets.includes(player.id));
+function finishNight(game, attackedId, poisonedId = null) {
+  const victims = game.players.filter((player) => living(player) && [attackedId, poisonedId].includes(player.id));
+  game.wolfVictimId = victims.find(({ id }) => id === attackedId)?.id ?? null;
   for (const victim of victims) victim.alive = false;
   const charmed = eliminateCharmedPlayer(game, victims);
   const names = victims.map(({ name }) => name);
