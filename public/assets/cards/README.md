@@ -21,8 +21,8 @@
 | --- | --- | --- | --- |
 | 黑狼王 | [wolf-king.webp](wolf-king.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[wolf.webp](wolf.webp) | 完成 |
 | 禁言長老 | [silencer.webp](silencer.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[seer.webp](seer.webp) | 完成 |
-| 白狼王 | [white-wolf-king.webp](white-wolf-king.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[wolf-king.webp](wolf-king.webp) | 待補 |
-| 馴熊師 | [bear-tamer.webp](bear-tamer.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[hunter.webp](hunter.webp) | 待補 |
+| 白狼王 | [white-wolf-king.webp](white-wolf-king.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[wolf-king.webp](wolf-king.webp) | 完成 |
+| 馴熊師 | [bear-tamer.webp](bear-tamer.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[hunter.webp](hunter.webp) | 完成 |
 
 ### 交付規格
 

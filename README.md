@@ -93,7 +93,7 @@ QR Code 由隨專案提供的 qrcode-generator 2.0.4 在瀏覽器內產生。[�
 
 ### 新角色卡面
 
-白狼王和馴熊師目前使用暫用卡面。這兩張以及黑狼王、禁言長老的規格與提示詞在[卡面說明](public/assets/cards/README.md#待補美術)。
+白狼王、馴熊師、黑狼王和禁言長老的卡面規格與生成提示詞見[卡面說明](public/assets/cards/README.md#待補美術)。
 
 狼美人、石像鬼和守墓人的卡面由內建 ImageGen 依現有牌框生成，再轉成 WebP。每張圖使用下列提示詞，將 `{subject}` 與 `{title}` 換成對應內容。
 
