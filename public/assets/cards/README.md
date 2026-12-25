@@ -15,12 +15,12 @@
 
 ## 待補美術
 
-下面兩張目前是暫用卡面，只有簡單線條圖示，需要換成和其他卡片同風格的正式插畫。
+下表記錄兩張正式卡面的風格參考與交付狀態。
 
 | 角色 | 要覆蓋的圖檔 | 風格參考 | 狀態 |
 | --- | --- | --- | --- |
-| 黑狼王 | [wolf-king.webp](wolf-king.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[wolf.webp](wolf.webp) | 待補 |
-| 禁言長老 | [silencer.webp](silencer.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[seer.webp](seer.webp) | 待補 |
+| 黑狼王 | [wolf-king.webp](wolf-king.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[wolf.webp](wolf.webp) | 完成 |
+| 禁言長老 | [silencer.webp](silencer.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[seer.webp](seer.webp) | 完成 |
 
 ### 交付規格
 
