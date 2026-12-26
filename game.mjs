@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import {
   DISCUSSION_MODES, MESSAGE_LIMIT, MODES, NAME_LIMIT, PHASE_SECONDS, TABLE_SECONDS,
-  ROLES, boardLimits, customRoleError, discussionError, isWolfRole, roleCounts,
+  ROLES, appearsWolf, boardLimits, customRoleError, discussionError, isWolfRole, roleCounts,
 } from './public/rules.mjs';
 
 const CHANNELS = {
@@ -24,6 +24,8 @@ const NIGHT_ROLES = new Set(['seer', 'guard', 'silencer']);
 const AVENGERS = new Set(['hunter', 'wolf-king']);
 // Face to face, roles open their eyes one at a time. The witch follows in her own phase.
 const TABLE_NIGHT = ['guard', 'wolf', 'wolf-beauty', 'gargoyle', 'gravekeeper', 'seer', 'silencer'];
+// These wolves work apart from the pack and only attack once it is gone.
+const LONE_WOLVES = new Set(['gargoyle', 'hidden-wolf']);
 const TABLE_ADVANCE = new Set(['deal', 'dawn', 'verdict', 'discussion', 'tie-speech', 'last-words']);
 
 export class GameError extends Error {
@@ -454,7 +456,8 @@ export function advancePhase(game) {
 export function viewFor(game, player) {
   const role = player.roleRevealed ? player.role : null;
   const packMember = isPackWolf(role);
-  const team = packMember && game.phase !== 'deal' ? game.players.filter((member) => isPackWolf(member.role)) : [];
+  const pack = game.phase === 'deal' ? [] : game.players.filter((member) => isPackWolf(member.role));
+  const team = packMember ? pack : [];
   const action = role ? actionFor(game, player, actionKind(game, player)) : null;
   const nightSkill = role ? actionFor(game, player, nightSkillKind(game, player), game.nightSkillMoves) : null;
   // A turn without a living actor is shorter, so only the acting player may see the time left.
@@ -505,6 +508,7 @@ export function viewFor(game, player) {
       lastProtected: role ? player.lastProtected : null,
       lastSilenced: role ? player.lastSilenced : null,
       team: team.map(({ id }) => id),
+      allies: role === 'hidden-wolf' ? pack.map(({ id }) => id) : [],
       teamMoves: game.phase === 'night'
         ? team.filter(({ id }) => game.moves.has(id)).map(({ id }) => ({ id, targetId: game.moves.get(id) }))
         : [],
@@ -563,11 +567,11 @@ function onlinePlayers(game) {
 }
 
 export function isPackWolf(role) {
-  return ['wolf', 'wolf-beauty', 'wolf-king', 'white-wolf-king'].includes(role);
+  return ['wolf', 'wolf-beauty', 'wolf-king', 'white-wolf-king', 'snow-wolf'].includes(role);
 }
 
 function canAttack(game, player) {
-  return isPackWolf(player.role) || (player.role === 'gargoyle'
+  return isPackWolf(player.role) || (LONE_WOLVES.has(player.role)
     && !game.players.some((member) => living(member) && isPackWolf(member.role)));
 }
 
@@ -766,7 +770,7 @@ function tally(targets) {
 }
 
 function recordVision(game, player, { name, role }) {
-  player.visions.push({ round: game.round, name, ...(player.role === 'gargoyle' ? { role } : { wolf: isWolfRole(role) }) });
+  player.visions.push({ round: game.round, name, ...(player.role === 'gargoyle' ? { role } : { wolf: appearsWolf(role) }) });
 }
 
 function resolveNight(game) {
@@ -843,7 +847,7 @@ function listenToBear(game) {
   const seat = circle.indexOf(tamer);
   if (seat === -1) return 'quiet';
   const neighbours = [circle.at(seat - 1), circle[(seat + 1) % circle.length]];
-  return neighbours.some(({ role }) => isWolfRole(role)) ? 'growl' : 'quiet';
+  return neighbours.some(({ role }) => appearsWolf(role)) ? 'growl' : 'quiet';
 }
 
 function resolveVote(game) {
@@ -959,7 +963,7 @@ function beginNight(game) {
   const gravekeeper = game.players.find((player) => player.role === 'gravekeeper' && living(player));
   const exiled = game.players.find(({ id }) => id === game.exiledPlayerId);
   if (gravekeeper && exiled) {
-    gravekeeper.visions.push({ round: game.round - 1, name: exiled.name, wolf: isWolfRole(exiled.role) });
+    gravekeeper.visions.push({ round: game.round - 1, name: exiled.name, wolf: appearsWolf(exiled.role) });
   }
   game.exiledPlayerId = null;
   game.silencedPlayerId = null;

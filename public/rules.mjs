@@ -1,5 +1,5 @@
 export const MIN_PLAYERS = 4;
-export const MAX_PLAYERS = 12;
+export const MAX_PLAYERS = 16;
 export const NAME_LIMIT = 16;
 export const MESSAGE_LIMIT = 300;
 export const ROOM_CODE = /^[A-HJ-NP-Z2-9]{6}$/;
@@ -19,6 +19,10 @@ export const MODES = Object.freeze({
   'gargoyle-gravekeeper': { name: '石像鬼守墓人', roles: { wolf: 3, gargoyle: 1, seer: 1, witch: 1, hunter: 1, gravekeeper: 1, villager: 4 } },
   'wolf-king-silencer': { name: '黑狼王禁言長老', roles: { wolf: 3, 'wolf-king': 1, seer: 1, witch: 1, hunter: 1, silencer: 1, villager: 4 } },
   'bear-white-wolf': { name: '馴熊師白狼王', roles: { wolf: 3, 'white-wolf-king': 1, seer: 1, witch: 1, guard: 1, 'bear-tamer': 1, villager: 4 } },
+  'snow-hidden-wolf': { name: '雪狼隱狼', roles: { wolf: 2, 'snow-wolf': 1, 'hidden-wolf': 1, seer: 1, witch: 1, hunter: 1, knight: 1, villager: 4 } },
+  'fourteen-snow-knight': { name: '十四人雪狼騎士', roles: { wolf: 3, 'snow-wolf': 1, seer: 1, witch: 1, hunter: 1, guard: 1, knight: 1, villager: 5 } },
+  'fifteen-king-hidden': { name: '十五人黑狼王隱狼', roles: { wolf: 3, 'wolf-king': 1, 'hidden-wolf': 1, seer: 1, witch: 1, hunter: 1, guard: 1, silencer: 1, villager: 5 } },
+  'sixteen-wolf-pack': { name: '十六人群狼之夜', roles: { wolf: 2, 'white-wolf-king': 1, 'snow-wolf': 1, 'hidden-wolf': 1, seer: 1, witch: 1, hunter: 1, guard: 1, knight: 1, 'bear-tamer': 1, villager: 5 } },
   custom: { name: '自訂板子', minimum: MIN_PLAYERS, maximum: MAX_PLAYERS },
 });
 
@@ -176,10 +180,35 @@ export const ROLES = Object.freeze({
     unique: true,
     description: '天亮時，若左右兩側最近的存活玩家中有狼人，熊就會咆哮，所有人都會知道。',
   },
+  'snow-wolf': {
+    name: '雪狼',
+    faction: WOLF_FACTION,
+    card: '/assets/cards/snow-wolf.webp',
+    icon: 'snow',
+    color: 'rose',
+    unique: true,
+    disguised: true,
+    description: '每晚參與狼隊襲擊。預言家、馴熊師的熊和守墓人都會把你當成好人。',
+  },
+  'hidden-wolf': {
+    name: '隱狼',
+    faction: WOLF_FACTION,
+    card: '/assets/cards/hidden-wolf.webp',
+    icon: 'mask',
+    color: 'rose',
+    unique: true,
+    disguised: true,
+    description: '你知道狼隊是誰，狼隊不知道你。查驗時你會被當成好人。狼隊全部出局後，由你接手襲擊。',
+  },
 });
 
 export function isWolfRole(role) {
   return ROLES[role]?.faction === WOLF_FACTION;
+}
+
+// What the seer, the bear and the gravekeeper find out. Disguised wolves pass as villagers.
+export function appearsWolf(role) {
+  return isWolfRole(role) && !ROLES[role].disguised;
 }
 
 export function countRoles(roles) {

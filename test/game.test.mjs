@@ -5,6 +5,7 @@ import {
   readyForNight, rematch, removePlayer, revealRole, setDiscussion, setMode, setPaused,
   setSeats, setWolfDraft, startGame, submitMove, submitPotion, viewFor,
 } from '../game.mjs';
+import { MODES, customRoleError } from '../public/rules.mjs';
 import { linesFor } from '../public/narrator.mjs';
 import { cueFor } from '../public/sound.mjs';
 
@@ -663,6 +664,10 @@ test('固定板子依所選人數和角色發牌', () => {
     ['twelve-classic', 12, { wolf: 4, seer: 1, witch: 1, hunter: 1, fool: 1, villager: 4 }],
     ['wolf-beauty-knight', 12, { wolf: 3, 'wolf-beauty': 1, seer: 1, witch: 1, knight: 1, guard: 1, villager: 4 }],
     ['gargoyle-gravekeeper', 12, { wolf: 3, gargoyle: 1, seer: 1, witch: 1, hunter: 1, gravekeeper: 1, villager: 4 }],
+    ['snow-hidden-wolf', 12, { wolf: 2, 'snow-wolf': 1, 'hidden-wolf': 1, seer: 1, witch: 1, hunter: 1, knight: 1, villager: 4 }],
+    ['fourteen-snow-knight', 14, { wolf: 3, 'snow-wolf': 1, seer: 1, witch: 1, hunter: 1, guard: 1, knight: 1, villager: 5 }],
+    ['fifteen-king-hidden', 15, { wolf: 3, 'wolf-king': 1, 'hidden-wolf': 1, seer: 1, witch: 1, hunter: 1, guard: 1, silencer: 1, villager: 5 }],
+    ['sixteen-wolf-pack', 16, { wolf: 2, 'white-wolf-king': 1, 'snow-wolf': 1, 'hidden-wolf': 1, seer: 1, witch: 1, hunter: 1, guard: 1, knight: 1, 'bear-tamer': 1, villager: 5 }],
   ];
   for (const [mode, size, expected] of cases) {
     const { game, host } = makeRoom(1);
@@ -1197,19 +1202,19 @@ test('輪流發言從昨夜被狼殺死者的下一位開始，沒有狼刀時�
 
 // Seats: 0-2 wolves, 3 wolf king, 4 seer, 5 witch, 6 hunter, 7 silencer, 8-11 villagers.
 function wolfKingRoom() {
-  return twelveRoom('wolf-king-silencer',
+  return boardRoom('wolf-king-silencer',
     ['wolf', 'wolf', 'wolf', 'wolf-king', 'seer', 'witch', 'hunter', 'silencer', 'villager', 'villager', 'villager', 'villager']);
 }
 
 function bearRoom() {
-  return twelveRoom('bear-white-wolf',
+  return boardRoom('bear-white-wolf',
     ['wolf', 'wolf', 'villager', 'bear-tamer', 'villager', 'wolf', 'white-wolf-king', 'seer', 'witch', 'guard', 'villager', 'villager']);
 }
 
-function twelveRoom(mode, roles) {
+function boardRoom(mode, roles) {
   const { game, players, host } = makeRoom(10);
   setMode(game, host, game.phaseId, mode);
-  for (const name of ['玩家 11', '玩家 12']) players.push(addPlayer(game, name));
+  while (players.length < roles.length) players.push(addPlayer(game, `玩家 ${players.length + 1}`));
   for (const player of players) player.connected = true;
   setDiscussion(game, host, game.phaseId, 'turns', 30);
   startGame(game, host, game.phaseId);
@@ -1408,8 +1413,7 @@ test('熊依左右最近的存活玩家判斷，頭尾相接，天亮時公開�
 
 function openNextNight(game) {
   while (game.phase !== 'vote') advancePhase(game);
-  advancePhase(game);
-  assert.equal(game.phase, 'night');
+  while (game.phase !== 'night') advancePhase(game);
 }
 
 test('馴熊師出局後每天仍公布熊沒有咆哮', () => {
@@ -1523,4 +1527,143 @@ test('天神模式先公布自爆結果再入夜，沒有投票', () => {
   advanceTable(game, narrator, game.phaseId);
   assert.equal(game.phase, 'night');
   assert.equal(game.round, 2);
+});
+
+// Seats: 0-1 wolves, 2 snow wolf, 3 hidden wolf, 4 seer, 5 witch, 6 hunter, 7 knight, 8-11 villagers.
+function snowRoom() {
+  return boardRoom('snow-hidden-wolf',
+    ['wolf', 'wolf', 'snow-wolf', 'hidden-wolf', 'seer', 'witch', 'hunter', 'knight', 'villager', 'villager', 'villager', 'villager']);
+}
+
+test('每副固定板子都符合自訂板子的陣營規則', () => {
+  for (const [mode, { name, roles }] of Object.entries(MODES)) {
+    if (roles) assert.equal(customRoleError(roles), '', `${mode} ${name}`);
+  }
+});
+
+test('自訂板子最多 16 人', () => {
+  const { game, players, host } = makeRoom(10);
+  assert.throws(() => setMode(game, host, game.phaseId, 'custom', { wolf: 5, villager: 12 }), /4–16 張/);
+  setMode(game, host, game.phaseId, 'custom', { wolf: 5, seer: 1, villager: 10 });
+  while (players.length < 16) players.push(addPlayer(game, `玩家 ${players.length + 1}`));
+  assert.throws(() => addPlayer(game, '第十七位'), /16 個座位已滿/);
+  for (const player of players) player.connected = true;
+  setSeats(game, host, game.phaseId, players.map(({ id }) => id).reverse());
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  assert.equal(viewFor(game, host).players.length, 16);
+});
+
+test('雪狼和狼隊一起襲擊，預言家查驗為好人，騎士決鬥仍算狼人', () => {
+  const { game, players } = snowRoom();
+  const [wolf, , snow, , seer, , , knight, villager] = players;
+  assert.deepEqual(viewFor(game, snow).you.team, players.slice(0, 3).map(({ id }) => id));
+  assert.deepEqual(viewFor(game, wolf).you.team, viewFor(game, snow).you.team);
+  assert.throws(() => submitMove(game, wolf, game.phaseId, snow.id), /可指定的玩家/);
+  submitMove(game, snow, game.phaseId, villager.id);
+  submitMove(game, seer, game.phaseId, snow.id);
+  advancePhase(game);
+  assert.deepEqual(viewFor(game, seer).you.visions, [{ round: 1, name: snow.name, wolf: false }]);
+  advancePhase(game);
+  assert.equal(villager.alive, false);
+  submitMove(game, knight, game.phaseId, snow.id);
+  assert.equal(snow.alive, false);
+  assert.equal(knight.alive, true);
+  assert.match(game.note, /決鬥成功/);
+});
+
+test('隱狼認得狼隊，狼隊不知道隱狼，狼隊全部出局後才接手襲擊', () => {
+  const { game, players } = snowRoom();
+  const [wolf, partner, snow, hidden, seer, witch, , , villager, other] = players;
+  const pack = [wolf, partner, snow].map(({ id }) => id);
+  assert.deepEqual(viewFor(game, hidden).you.allies, pack);
+  assert.deepEqual(viewFor(game, hidden).you.team, []);
+  assert.equal(viewFor(game, hidden).you.action, null);
+  assert.equal(viewFor(game, hidden).you.channel, null);
+  assert.ok(viewFor(game, wolf).you.action.targets.includes(hidden.id));
+  for (const player of players) {
+    if (player === hidden) continue;
+    const { you, players: seats } = viewFor(game, player);
+    assert.deepEqual(you.allies, []);
+    assert.ok(!you.team.includes(hidden.id));
+    assert.equal(seats.find(({ id }) => id === hidden.id).role, undefined);
+  }
+  postMessage(game, wolf, 'wolf', '只有狼隊可見', game.phaseId);
+  assert.deepEqual(viewFor(game, hidden).messages, []);
+  assert.throws(() => submitMove(game, hidden, game.phaseId, villager.id), /無法執行/);
+  submitMove(game, seer, game.phaseId, hidden.id);
+  advancePhase(game);
+  assert.equal(viewFor(game, seer).you.visions[0].wolf, false);
+  advancePhase(game);
+
+  for (const member of [wolf, partner]) member.alive = false;
+  openNextNight(game);
+  assert.equal(viewFor(game, hidden).you.action, null);
+  advancePhase(game);
+  advancePhase(game);
+  snow.alive = false;
+  openNextNight(game);
+  assert.equal(game.winner, null);
+  assert.equal(viewFor(game, hidden).you.action.kind, 'wolf');
+  assert.throws(() => setWolfDraft(game, hidden, game.phaseId, villager.id), /狼隊成員/);
+  submitMove(game, hidden, game.phaseId, villager.id);
+  advancePhase(game);
+  assert.equal(viewFor(game, witch).you.action.attackedId, villager.id);
+  advancePhase(game);
+  assert.equal(villager.alive, false);
+  hidden.alive = true;
+  while (game.phase !== 'vote') advancePhase(game);
+  submitMove(game, other, game.phaseId, hidden.id);
+  advancePhase(game);
+  finishLastWords(game, hidden, game.phaseId);
+  assert.equal(game.winner, 'village');
+});
+
+test('發牌階段隱狼還看不到狼隊', () => {
+  const { game, players, host } = makeRoom(5);
+  setMode(game, host, game.phaseId, 'custom', { wolf: 1, 'hidden-wolf': 1, villager: 3 });
+  startGame(game, host, game.phaseId);
+  const hidden = players.find(({ role }) => role === 'hidden-wolf');
+  revealRole(game, hidden, game.deal.id);
+  assert.deepEqual(viewFor(game, hidden).you.allies, []);
+});
+
+test('熊不對雪狼和隱狼咆哮，守墓人看到的雪狼是好人，石像鬼仍看到確切身分', () => {
+  for (const [neighbour, expected] of [['snow-wolf', 'quiet'], ['hidden-wolf', 'quiet'], ['gargoyle', 'growl']]) {
+    const { game, players, host } = makeRoom(9);
+    setMode(game, host, game.phaseId, 'custom', { wolf: 1, [neighbour]: 1, 'bear-tamer': 1, gravekeeper: 1, villager: 5 });
+    startGame(game, host, game.phaseId);
+    ['bear-tamer', neighbour, 'gravekeeper', 'wolf', 'villager', 'villager', 'villager', 'villager', 'villager']
+      .forEach((role, seat) => { players[seat].role = role; });
+    finishDeal(game);
+    advancePhase(game);
+    assert.equal(game.bear, expected, neighbour);
+    exile(game, host, players[1]);
+    assert.equal(viewFor(game, players[2]).you.visions[0].wolf, neighbour === 'gargoyle');
+  }
+
+  const { game, players, host } = makeRoom(6);
+  setMode(game, host, game.phaseId, 'custom', { gargoyle: 1, 'snow-wolf': 1, villager: 4 });
+  startGame(game, host, game.phaseId);
+  finishDeal(game);
+  const [gargoyle, snow] = ['gargoyle', 'snow-wolf'].map((name) => players.find(({ role }) => role === name));
+  submitMove(game, gargoyle, game.phaseId, snow.id, 'night-skill');
+  advancePhase(game);
+  assert.equal(viewFor(game, gargoyle).you.visions[0].role, 'snow-wolf');
+});
+
+test('天神模式不單獨叫隱狼，狼隊出局後叫到狼人時由隱狼行動', () => {
+  const { game, narrator, role, players } = tableRoom(16, 'sixteen-wolf-pack');
+  assert.deepEqual(viewFor(game, narrator).nightSteps, ['close', 'guard', 'wolf', 'seer', 'witch']);
+  const hidden = role('hidden-wolf');
+  goTo(game, 'wolf');
+  assert.equal(viewFor(game, role('snow-wolf')).you.action.kind, 'wolf');
+  assert.equal(viewFor(game, hidden).you.action, null);
+  for (const player of players) if (['wolf', 'snow-wolf', 'white-wolf-king'].includes(player.role)) player.alive = false;
+  goTo(game, 'witch');
+  advancePhase(game);
+  openNextNight(game);
+  goTo(game, 'wolf');
+  assert.equal(viewFor(game, hidden).you.action.kind, 'wolf');
+  assert.equal(viewFor(game, narrator).you.action, null);
 });
