@@ -700,6 +700,7 @@ function phaseMarkup({ host, online, me, disabled, limits }) {
   if (room.phase === 'night') {
     const action = selectedAction(room.you);
     const attackPrompt = room.you.role === 'gargoyle' ? '你已接手夜間襲擊，這一夜也可以查驗身分。'
+      : room.you.role === 'hidden-wolf' ? '狼隊已全部出局，由你接手夜間襲擊。'
       : '點選座位後，隊友就會看到你的暫選。按「確認襲擊」後才計入票數。';
     const prompt = room.you.action?.kind === 'wolf' ? attackPrompt
       : action ? actionText[action.kind][0] : '村莊入睡中，請等待天亮。';
@@ -796,7 +797,7 @@ function tableNightMarkup(timer, blocked) {
     prompt = '看完後請閉眼。';
     detail = vision ? visionText(vision) : '今晚沒有查驗。';
   } else if (nightStep === 'wolf') {
-    prompt = you.role === 'gargoyle' ? '你已接手夜間襲擊。' : '和隊友用手勢商量，再按「確認襲擊」。';
+    prompt = ['gargoyle', 'hidden-wolf'].includes(you.role) ? '你已接手夜間襲擊。' : '和隊友用手勢商量，再按「確認襲擊」。';
   }
   return `${phaseHeading('moon', 'violet', `${NIGHT_STEPS[nightStep].label}請行動`, prompt, timer)}
     ${detail ? `<p class="phase-detail night-result">${detail}</p>` : ''}`;
@@ -1136,7 +1137,8 @@ function seatsMarkup({ online, alive, disabled, limits }) {
     const lastWords = room.lastWordsPlayerId === player.id;
     const speaking = lastWords || room.speech?.playerId === player.id;
     const teammate = !covered && you.team.includes(player.id);
-    const revealed = player.role ?? (teammate ? (player.id === you.id ? you.role : 'wolf') : null);
+    const ally = !covered && you.allies.includes(player.id);
+    const revealed = player.role ?? (teammate || ally ? (player.id === you.id ? you.role : 'wolf') : null);
     const status = player.left ? '已離場' : !player.alive ? '已出局' : player.connected ? '在線' : '離線';
     const wolfVotes = wolfVoteCounts.get(player.id);
     const wolfDraftCount = wolfDraftCounts.get(player.id);
@@ -1239,6 +1241,11 @@ function identityMarkup(disabled) {
   const lines = [];
   const teammates = you.team.filter((id) => id !== you.id).map((id) => playerById(id)?.name);
   if (teammates.length) lines.push(`隊友 <strong>${teammates.map(html).join('、')}</strong>`);
+  if (you.allies.length) {
+    lines.push(`狼隊 <strong>${you.allies.map((id) => html(playerById(id)?.name)).join('、')}</strong>`);
+    const packOut = you.allies.every((id) => !playerById(id)?.alive || playerById(id).left);
+    if (packOut && playerById(you.id).alive && room.phase !== 'finished') lines.push(`狼隊已全部出局。${atTable() ? '夜裡叫到狼人時，換你睜眼襲擊。' : '夜裡由你接手襲擊。'}`);
+  }
   for (const vision of you.visions) {
     const name = html(vision.name);
     if (vision.role) lines.push(`第 ${vision.round} 夜查驗 · ${name} 是 <strong>${ROLES[vision.role].name}</strong>`);
@@ -1357,6 +1364,8 @@ function showRules() {
       <li><strong>禁言長老</strong>每晚可選一位其他玩家，不能連續兩晚選同一人。天亮時會公布誰被禁言。對方當天的討論和平票發言都會跳過，但仍可投票，被放逐時也能留遺言。</li>
       <li><strong>白狼王</strong>和狼隊一起襲擊。白天討論時可以自爆，帶走一位狼隊以外的玩家，當天不投票，直接入夜。被帶走的獵人仍可反擊。因投票、毒藥或反擊出局時不能帶人。</li>
       <li><strong>馴熊師</strong>每天天亮時，若左右兩側最近的存活玩家中有狼人，熊就會咆哮。結果每天公開，但不會說誰是馴熊師。馴熊師出局後，熊不再咆哮。這個角色看座位，開局前請先確認座位順序。</li>
+      <li><strong>雪狼</strong>和狼隊一起襲擊。預言家查驗、熊的判斷和守墓人看到的結果都會把雪狼當成好人。石像鬼仍會看到確切身分，騎士決鬥也照樣算狼人。</li>
+      <li><strong>隱狼</strong>知道狼隊是誰，但狼隊不知道隱狼是誰，也可能襲擊隱狼。夜裡不跟狼隊一起行動，狼隊全部出局後才接手襲擊。其他人的查驗結果和雪狼相同。</li>
       <li><strong>座位順序</strong>預設是加入房間的順序。房主可在大廳按「調整座位」，照實際坐的方向依序點每個人。</li>
       <li><strong>暫停遊戲</strong>房主可暫停對局。倒數、行動和聊天會一起暫停，繼續後接著原本的階段。</li>
       <li><strong>勝利條件</strong>所有狼人出局時，村民陣營獲勝。存活的狼人數達到村民陣營人數時，狼人獲勝。出局後可繼續旁觀。</li>

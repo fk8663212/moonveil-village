@@ -23,6 +23,8 @@
 | 禁言長老 | [silencer.webp](silencer.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[seer.webp](seer.webp) | 完成 |
 | 白狼王 | [white-wolf-king.webp](white-wolf-king.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[wolf-king.webp](wolf-king.webp) | 完成 |
 | 馴熊師 | [bear-tamer.webp](bear-tamer.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[hunter.webp](hunter.webp) | 完成 |
+| 雪狼 | [snow-wolf.webp](snow-wolf.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[white-wolf-king.webp](white-wolf-king.webp) | 完成 |
+| 隱狼 | [hidden-wolf.webp](hidden-wolf.webp) | [wolf-beauty.webp](wolf-beauty.webp)、[villager.webp](villager.webp) | 完成 |
 
 ### 交付規格
 
@@ -75,6 +77,24 @@ Exact only text: “白狼王”, three Traditional Chinese characters, large wa
 ```text
 Illustration: A calm, weathered adult bear tamer in a heavy fur-trimmed brown wool coat, one hand resting on the neck of a huge brown bear standing close beside them, the other holding a loose rope and a small wooden flute. The bear lifts its head and growls toward the misty village street, breath visible in the cold dawn. Timber houses and pines behind, low amber sunrise through blue fog. Deep umber, honey and slate. Tamer and bear read as one strong silhouette. No bow, clearly different from the hunter card.
 Exact only text: “馴熊師”, three Traditional Chinese characters, large warm ivory Ming-style serif, centered in the bottom panel.
+```
+
+### 雪狼
+
+遊戲中的能力：和狼隊一起襲擊，但查驗時會被當成好人。
+
+```text
+Illustration: A sleek, silent snow wolf walking on all fours through deep falling snow at night, its pale silver-blue coat almost dissolving into the blizzard, frost on its muzzle, one calm glacier-blue eye catching the light. Behind it, a line of paw prints that turns into human footprints leading back to a small village with warm windows. Icy teal, frost white and deep indigo. Quiet, beautiful and deceptive, no crown, no cloak, no gore. Clearly different from the roaring, upright White Wolf King card.
+Exact only text: “雪狼”, two Traditional Chinese characters, large warm ivory Ming-style serif, centered in the bottom panel.
+```
+
+### 隱狼
+
+遊戲中的能力：混在好人裡，認得狼隊，狼隊卻不認得隱狼。
+
+```text
+Illustration: An unassuming adult villager in a plain dark hooded wool cloak standing in a lantern-lit crowd lane, holding a smooth pale wooden human mask slightly away from the face. In the narrow gap behind the mask, one glowing amber wolf eye and a hint of gray fur and fang. The shadow cast on the timber wall behind is unmistakably a wolf. Smoky charcoal, muted plum and a single warm amber light. Tense and secretive, waist-up, no gore. Clearly different from the villager and ordinary werewolf cards.
+Exact only text: “隱狼”, two Traditional Chinese characters (the first is the Traditional 隱, never 隐), large warm ivory Ming-style serif, centered in the bottom panel.
 ```
 
 ## 生成提示
